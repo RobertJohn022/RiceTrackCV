@@ -1,0 +1,24 @@
+[Unit]
+Description=RiceTrack Agricultural Rover Web Server & Vision Service
+After=network.target network-online.target multi-user.target esp32-wifi-connect.service
+Wants=network.target esp32-wifi-connect.service
+
+[Service]
+Type=simple
+# NOTE: Run sudo ./enable_autostart.sh to automatically configure your exact user and path!
+User=robocam2k26
+WorkingDirectory=/home/robocam2k26/Rice-robocam/robo_cam-main
+Environment="PATH=/home/robocam2k26/Rice-robocam/robo_cam-main/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="PYTHONUNBUFFERED=1"
+Environment="RICETRACK_HOST=0.0.0.0"
+Environment="RICETRACK_PORT=8000"
+
+# Ensure Wi-Fi connection profile is up before web server binds
+ExecStartPre=-/usr/bin/nmcli connection up RiceTrack-Rover-Client
+
+ExecStart=/home/robocam2k26/Rice-robocam/robo_cam-main/.venv/bin/python3 web_app.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

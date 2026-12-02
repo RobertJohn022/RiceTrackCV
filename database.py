@@ -8,6 +8,7 @@ separately so manual/reference measurements do not masquerade as rover/CV
 measurements.
 """
 
+import json
 import math
 import sqlite3
 from datetime import datetime
@@ -16,6 +17,8 @@ from pathlib import Path
 from common import STANDARDS
 
 DB_PATH = Path(__file__).resolve().parent / "ricetrack.db"
+AUTO_DRIVE_JSON_PATH = Path(__file__).resolve().parent / "auto_drive_path.json"
+FARM_CAPTURES_DIR = Path(__file__).resolve().parent / "farm_captures"
 
 DEFAULT_PLOT = "A-01"
 DEFAULT_VARIANT = "NSIC Rc 222"
@@ -72,6 +75,7 @@ def init_db():
         _add_column_if_missing(conn, "records", "lab_b", "REAL")
         _add_column_if_missing(conn, "records", "hue_method", "TEXT")
         _add_column_if_missing(conn, "records", "segmentation_v_min", "INTEGER")
+        _add_column_if_missing(conn, "records", "file_path", "TEXT")
 
         conn.execute(
             """
@@ -100,6 +104,28 @@ def init_db():
             "CREATE INDEX IF NOT EXISTS idx_validation_created_at "
             "ON validation_readings(created_at)"
         )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS auto_drive_cycles (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                cycle_num INTEGER NOT NULL,
+                logged_at TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                interval_s INTEGER NOT NULL,
+                gps TEXT NOT NULL,
+                lat REAL NOT NULL,
+                lon REAL NOT NULL,
+                sats INTEGER NOT NULL DEFAULT 0,
+                roll REAL NOT NULL DEFAULT 0.0,
+                pitch REAL NOT NULL DEFAULT 0.0,
+                speed_mps REAL NOT NULL DEFAULT 0.0,
+                median_hue REAL,
+                status TEXT NOT NULL DEFAULT 'Auto Drive',
+                record_id TEXT
+            )
+            """
+        )
 
 
 def _compute_status(color_ok: bool, height_ok: bool) -> str:
@@ -125,13 +151,15 @@ def compute_test_status(manual_height: float, manual_hue: float) -> str:
 
 
 def _health_index_scores(manual_height: float, manual_hue: float):
-    """Apply the preliminary thesis Health Index formulas."""
+    """Apply the preliminary thesis Health Index formulas using current STANDARDS."""
+    ideal_hue = (STANDARDS["hue"][0] + STANDARDS["hue"][1]) / 2.0
+    ideal_height = (STANDARDS["height"][0] + STANDARDS["height"][1]) / 2.0
     color_score = max(
         0.0,
         min(
             100.0,
             100.0
-            - (abs(IDEAL_HUE - manual_hue) / MAX_HUE_DEVIATION * 100.0),
+            - (abs(ideal_hue - manual_hue) / MAX_HUE_DEVIATION * 100.0),
         ),
     )
     height_score = max(
@@ -139,11 +167,35 @@ def _health_index_scores(manual_height: float, manual_hue: float):
         min(
             100.0,
             100.0
-            - (abs(IDEAL_HEIGHT - manual_height) / IDEAL_HEIGHT * 100.0),
+            - (abs(ideal_height - manual_height) / max(1.0, ideal_height) * 100.0),
         ),
     )
     health_index = 0.7 * color_score + 0.3 * height_score
     return color_score, height_score, health_index
+
+
+def recompute_all_statuses():
+    """Re-evaluate record and validation statuses against the updated STANDARDS thresholds."""
+    h_lo, h_hi = STANDARDS["height"]
+    hue_lo, hue_hi = STANDARDS["hue"]
+    with _connect() as conn:
+        rec_rows = conn.execute("SELECT id, avg_height, avg_hue FROM records").fetchall()
+        for r in rec_rows:
+            height_ok = h_lo <= float(r["avg_height"]) <= h_hi
+            color_ok = hue_lo <= float(r["avg_hue"]) <= hue_hi
+            new_status = _compute_status(color_ok, height_ok)
+            conn.execute("UPDATE records SET status = ? WHERE id = ?", (new_status, r["id"]))
+
+        val_rows = conn.execute("SELECT id, manual_height, manual_hue FROM validation_readings").fetchall()
+        for v in val_rows:
+            mh = float(v["manual_height"])
+            mhue = float(v["manual_hue"])
+            c_score, h_score, h_idx = _health_index_scores(mh, mhue)
+            new_v_status = compute_test_status(mh, mhue)
+            conn.execute(
+                "UPDATE validation_readings SET color_score = ?, height_score = ?, health_index = ?, status = ? WHERE id = ?",
+                (c_score, h_score, h_idx, new_v_status, v["id"]),
+            )
 
 
 def _next_id(conn, plot: str) -> str:
@@ -171,13 +223,42 @@ def insert_record(record: dict) -> str:
 
     with _connect() as conn:
         record_id = _next_id(conn, plot)
+
+        # Automatically save image to the farm_captures/ folder
+        file_path_rel = None
+        try:
+            FARM_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
+            ts_str = captured_at.replace(":", "").replace("-", "").replace("T", "_")
+            filename = f"capture_{record_id}_{ts_str}.jpg"
+            target_path = FARM_CAPTURES_DIR / filename
+            raw_bgr = record.get("raw_bgr")
+            if raw_bgr is not None:
+                import cv2
+                cv2.imwrite(str(target_path), raw_bgr, [cv2.IMWRITE_JPEG_QUALITY, 95])
+                file_path_rel = f"farm_captures/{filename}"
+            elif image_bytes:
+                with open(target_path, "wb") as f:
+                    f.write(image_bytes)
+                file_path_rel = f"farm_captures/{filename}"
+
+            # If annotated/segmented overlay is provided, also save it
+            seg_bgr = record.get("seg_bgr")
+            if seg_bgr is not None:
+                import cv2
+                seg_filename = f"capture_{record_id}_{ts_str}_seg.jpg"
+                cv2.imwrite(str(FARM_CAPTURES_DIR / seg_filename), seg_bgr, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        except Exception:
+            file_path_rel = None
+
+        record["saved_file_path"] = file_path_rel
+
         conn.execute(
             """
             INSERT INTO records
                 (id, captured_at, plot, variant, gps, avg_height, avg_hue,
                  height_report, leaf_report, status, image,
-                 lab_l, lab_a, lab_b, hue_method, segmentation_v_min)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 lab_l, lab_a, lab_b, hue_method, segmentation_v_min, file_path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -196,6 +277,7 @@ def insert_record(record: dict) -> str:
                 record.get("lab_b"),
                 record.get("hue_method", "median"),
                 record.get("segmentation_v_min", 12),
+                file_path_rel,
             ),
         )
     return record_id
@@ -310,7 +392,8 @@ def insert_validation_reading(
                 notes.strip(),
             ),
         )
-        return int(cursor.lastrowid)
+        last_id = cursor.lastrowid
+        return int(last_id) if last_id is not None else 0
 
 
 def fetch_validation_pairs() -> list:
@@ -369,6 +452,97 @@ def validation_metrics() -> dict:
         "hue_mae": sum(abs(e) for e in hue_errors) / n,
         "hue_rmse": math.sqrt(sum(e * e for e in hue_errors) / n),
     }
+
+
+def log_auto_drive_cycle(entry: dict) -> dict:
+    """
+    Persist one 5-second Auto Train Drive cycle into BOTH:
+      1. SQLite `auto_drive_cycles` GPS path table in `ricetrack.db`
+      2. JSON file `auto_drive_path.json` (GPS Path + Telemetry log)
+    """
+    logged_at = entry.get("logged_at") or datetime.now().isoformat(timespec="seconds")
+    cycle_num = int(entry.get("cycle_num", 1))
+    mode = str(entry.get("mode", "train_pulse"))
+    direction = str(entry.get("direction", "forward"))
+    interval_s = int(entry.get("interval_s", STANDARDS.get("auto_drive_s", 5)))
+    lat = float(entry.get("lat", 15.67170))
+    lon = float(entry.get("lon", 120.89280))
+    gps_str = str(entry.get("gps") or f"{lat:.5f}, {lon:.5f}")
+    sats = int(entry.get("sats", 0))
+    roll = float(entry.get("roll", 0.0))
+    pitch = float(entry.get("pitch", 0.0))
+    speed_mps = float(entry.get("speed_mps", 0.6))
+    median_hue = entry.get("median_hue")
+    median_hue_val = float(median_hue) if median_hue is not None else None
+    status = str(entry.get("status") or "Auto Drive")
+    record_id = entry.get("record_id")
+
+    with _connect() as conn:
+        cursor = conn.execute(
+            """
+            INSERT INTO auto_drive_cycles
+                (cycle_num, logged_at, mode, direction, interval_s,
+                 gps, lat, lon, sats, roll, pitch, speed_mps,
+                 median_hue, status, record_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                cycle_num,
+                logged_at,
+                mode,
+                direction,
+                interval_s,
+                gps_str,
+                lat,
+                lon,
+                sats,
+                roll,
+                pitch,
+                speed_mps,
+                median_hue_val,
+                status,
+                record_id,
+            ),
+        )
+        row_id = int(cursor.lastrowid or 0)
+        rows = conn.execute(
+            "SELECT * FROM auto_drive_cycles ORDER BY id ASC LIMIT 500"
+        ).fetchall()
+
+    path_list = [dict(r) for r in rows]
+    payload = {
+        "updated_at": logged_at,
+        "total_cycles": len(path_list),
+        "latest_cycle": cycle_num,
+        "latest_direction": direction,
+        "latest_gps": gps_str,
+        "gps_path": path_list,
+    }
+    try:
+        AUTO_DRIVE_JSON_PATH.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+
+    return {
+        "id": row_id,
+        "cycle_num": cycle_num,
+        "logged_at": logged_at,
+        "direction": direction,
+        "gps": gps_str,
+        "lat": lat,
+        "lon": lon,
+        "json_path": str(AUTO_DRIVE_JSON_PATH.name),
+    }
+
+
+def fetch_auto_drive_path(limit: int = 100) -> list:
+    """Return logged Auto Train Drive GPS path waypoints ordered chronologically."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM auto_drive_cycles ORDER BY id DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+    return [dict(r) for r in reversed(rows)]
 
 
 init_db()

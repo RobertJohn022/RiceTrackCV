@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 )
 
 import database
-from common import RED_TEXT, TEXT, Chip, DataTable, STANDARDS, button, card, lbl
+from common import CARD, GOOD, MUTED, RED_TEXT, TEXT, Chip, DataTable, STANDARDS, button, card, lbl
 
 ERROR_LIMIT_CM = 2.0
 HUE_ERROR_LIMIT = 5.0
@@ -48,43 +48,43 @@ class ValidationPage(QWidget):
         tiles.setSpacing(12)
         self.metric_labels = {}
 
-        for name, key, suffix, color in (
-            ("Height MAE", "height_mae", " cm", "#1d9e75"),
-            ("Height RMSE", "height_rmse", " cm", "#1d9e75"),
-            ("Hue MAE", "hue_mae", "", "#639922"),
-            ("Hue RMSE", "hue_rmse", "", "#639922"),
+        for name, key, suffix, border_c, accent_c in (
+            ("HEIGHT MAE", "height_mae", " cm", "#1f4772", "#79c0ff"),
+            ("HEIGHT RMSE", "height_rmse", " cm", "#1f4772", "#79c0ff"),
+            ("MEDIAN HUE MAE", "hue_mae", "", "#1f5730", GOOD),
+            ("MEDIAN HUE RMSE", "hue_rmse", "", "#1f5730", GOOD),
         ):
             tile = QFrame()
             tile.setObjectName("metric")
             tile.setStyleSheet(
-                f"QFrame#metric {{ background: {color}; border-radius: 12px; }}"
+                f"QFrame#metric {{ background: {CARD}; border: 1px solid {border_c}; border-radius: 14px; }}"
             )
             tl = QVBoxLayout(tile)
-            tl.setContentsMargins(16, 12, 16, 12)
-            tl.setSpacing(2)
-            tl.addWidget(lbl(name, 13, "#f4f8ee"))
-            value_label = lbl("--", 24, "#ffffff", "700")
+            tl.setContentsMargins(18, 14, 18, 14)
+            tl.setSpacing(4)
+            tl.addWidget(lbl(name, 11, accent_c, "700"))
+            value_label = lbl("--", 24, TEXT, "800")
             tl.addWidget(value_label)
             self.metric_labels[key] = (value_label, suffix)
             tiles.addWidget(tile, 1)
         root.addLayout(tiles)
 
         note = lbl(
-            "Demo validation uses the current preliminary LCC thresholds. "
+            "Validation uses the configured LCC thresholds. "
             "CV Hue is the median of segmented pixels; CIELAB is stored as supporting color data.",
-            11,
-            "#78786f",
+            12,
+            MUTED,
         )
         note.setWordWrap(True)
         root.addWidget(note)
 
-        panel, pl = card(margins=(14, 14, 14, 14), spacing=8)
+        panel, pl = card(margins=(16, 14, 16, 14), spacing=10)
         head = QHBoxLayout()
         head.setContentsMargins(4, 0, 0, 0)
-        head.addWidget(lbl("Paired measurements", 16, TEXT, "700"))
+        head.addWidget(lbl("Paired Field Measurements", 16, TEXT, "800"))
         head.addStretch()
 
-        add = button("+  Add manual reading", "dark")
+        add = button("+  Add Manual Reading", "primary")
         add.clicked.connect(self._open_manual_reading)
         head.addWidget(add)
         pl.addLayout(head)
@@ -100,14 +100,14 @@ class ValidationPage(QWidget):
                 "Hue err",
                 "Status",
             ],
-            [1, 1, 1, 0.9, 1.2, 1, 0.8, 1.5],
+            [10, 10, 10, 9, 12, 10, 8, 15],
         )
         pl.addWidget(self.table)
 
         self.empty_label = lbl(
             "No validation pairs yet. Add a manual reading to begin testing.",
             13,
-            "#78786f",
+            MUTED,
         )
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pl.addWidget(self.empty_label)
@@ -130,7 +130,7 @@ class ValidationPage(QWidget):
             self.empty_label.setVisible(True)
             return
 
-        self.summary_chip.set_text(f"{metrics['n']} paired samples")
+        self.summary_chip.set_text(f"{metrics['n']} paired samples", "green" if metrics["n"] else "gray")
         for key, (label, suffix) in self.metric_labels.items():
             value = metrics[key]
             label.setText("--" if value is None else f"{value:.2f}{suffix}")
@@ -139,18 +139,18 @@ class ValidationPage(QWidget):
         for row in rows:
             height_color = RED_TEXT if row["height_error"] > ERROR_LIMIT_CM else TEXT
             hue_color = RED_TEXT if row["hue_error"] > HUE_ERROR_LIMIT else TEXT
-            status_color = TEXT if row["status"] == "Test - Healthy" else RED_TEXT
+            status_color = GOOD if row["status"] == "Test - Healthy" else RED_TEXT
 
             table_rows.append(
                 [
                     (row["record_id"], TEXT, True),
                     f"{row['cv_height']:.1f} cm",
                     f"{row['manual_height']:.1f} cm",
-                    (f"{row['height_error']:.1f}", height_color),
+                    (f"{row['height_error']:.1f}", height_color, True),
                     f"{row['cv_hue']:.1f}",
                     f"{row['manual_hue']:.1f}",
-                    (f"{row['hue_error']:.1f}", hue_color),
-                    (row["status"], status_color),
+                    (f"{row['hue_error']:.1f}", hue_color, True),
+                    (row["status"], status_color, True),
                 ]
             )
 
@@ -163,7 +163,7 @@ class ValidationPage(QWidget):
             QMessageBox.information(
                 self,
                 "No CV Records",
-                "Evaluate at least one crop image from the Control tab before "
+                "Evaluate at least one crop image from the Rover Control tab before "
                 "adding a manual validation reading.",
             )
             return
@@ -176,11 +176,10 @@ class ValidationPage(QWidget):
         layout.setSpacing(12)
 
         intro = lbl(
-            "Enter a reference/manual measurement for an existing CV result. "
-            "The reference values are stored in the validation table and do not "
-            "change the original CV record.",
+            "Enter a reference measurement for an existing CV record. "
+            "Reference values are stored in the validation table without modifying the original record.",
             12,
-            TEXT,
+            MUTED,
         )
         intro.setWordWrap(True)
         layout.addWidget(intro)
@@ -244,13 +243,13 @@ class ValidationPage(QWidget):
                 <= STANDARDS["height"][1]
             )
             if color_ok and height_ok:
-                detail = "Color and height are within the current demo healthy ranges."
+                detail = "Color and height are within the current healthy ranges."
             elif not color_ok and not height_ok:
-                detail = "Color and height are outside the current demo healthy ranges."
+                detail = "Color and height are outside the current healthy ranges."
             elif not color_ok:
-                detail = "Hue is outside the current demo healthy range."
+                detail = "Hue is outside the current healthy range."
             else:
-                detail = "Height is outside the current demo healthy range."
+                detail = "Height is outside the current healthy range."
             status_label.setText(f"{status} · {detail}")
 
         manual_height.valueChanged.connect(update_preview)

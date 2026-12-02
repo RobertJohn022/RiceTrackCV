@@ -1,0 +1,3445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RiceTrack</title>
+  <style>
+    /* Palette follows the November desktop build (common.py). Flat colors only:
+       no gradients, shadows, glows or animations. Hover and pressed states are
+       plain color changes. */
+    :root {
+      color-scheme: dark;
+      --bg: #151515;
+      --card: #1a1a19;
+      --card-alt: #212120;
+      --inset: #151515;
+      --line: #2d2d2d;
+      --line-strong: #3a3a39;
+      --hover: #242423;
+      --press: #2c2c2b;
+      --text: #f0efec;
+      --muted: #b9b8ae;
+      --green: #3b6d11;
+      --green-hover: #4a8516;
+      --green-press: #315c0e;
+      --green-dark: #27500a;
+      --good: #12a812;
+      --good-bg: #11260f;
+      --good-line: #1d4a1a;
+      --red-bg: #3c0e0e;
+      --red-text: #ec7e7e;
+      --red-line: #5a1c1c;
+      --red-pin: #a32d2d;
+      --warn-bg: #311a00;
+      --warn-text: #d89400;
+      --warn-line: #4a2c00;
+      --blue-bg: #032042;
+      --blue-text: #6b9fdc;
+      --blue: #378add;
+      --focus-ring: #8fbf5a;
+      --font-scale: 1;
+    }
+
+    html[data-contrast="high"] {
+      --bg: #000000;
+      --card: #0d0d0d;
+      --card-alt: #161616;
+      --inset: #000000;
+      --line: #5a5a58;
+      --line-strong: #7a7a78;
+      --text: #ffffff;
+      --muted: #dcdcd4;
+      --focus-ring: #ffff00;
+    }
+
+    html[data-font="large"] { --font-scale: 1.15; }
+
+    html[data-motion="reduced"] * { scroll-behavior: auto !important; }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    }
+
+    html { font-size: calc(16px * var(--font-scale)); }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      min-block-size: 100dvb;
+      display: flex;
+      padding: 12px;
+      gap: 12px;
+      overflow-x: hidden;
+      font-size: 13px;
+    }
+
+    svg.icon {
+      width: 16px;
+      height: 16px;
+      flex-shrink: 0;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    /* Accessibility utilities */
+    .visually-hidden:where(:not(:focus-within, :active)) {
+      position: absolute !important;
+      clip-path: inset(50%) !important;
+      overflow: hidden !important;
+      width: 1px !important;
+      height: 1px !important;
+      margin: -1px !important;
+      padding: 0 !important;
+      border: 0 !important;
+      white-space: nowrap !important;
+    }
+
+    .skip-link:focus {
+      position: fixed;
+      top: 12px;
+      left: 12px;
+      z-index: 9999;
+      background: #ffffff;
+      color: #163b04;
+      padding: 10px 16px;
+      border-radius: 8px;
+      font-weight: 700;
+      text-decoration: none;
+    }
+
+    :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+      outline: 2px solid var(--focus-ring);
+      outline-offset: 2px;
+    }
+
+    /* Mobile header (hidden on desktop) */
+    .mobile-header {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      background: var(--green);
+      border-radius: 12px;
+      padding: 6px 10px;
+      color: #ffffff;
+      position: sticky;
+      top: 8px;
+      z-index: 40;
+    }
+
+    .mobile-menu-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-inline-size: 44px;
+      min-block-size: 44px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      background: transparent;
+      color: #ffffff;
+      font-size: 18px;
+      cursor: pointer;
+    }
+    .mobile-menu-btn:hover { background: rgba(255, 255, 255, 0.10); }
+    .mobile-menu-btn:active { background: rgba(0, 0, 0, 0.18); }
+
+    /* Sidebar */
+    .sidebar {
+      width: 200px;
+      min-width: 200px;
+      background: var(--green);
+      border-radius: 14px;
+      padding: 18px 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 2px 8px 16px;
+      color: #ffffff;
+    }
+    .brand-badge {
+      width: 28px;
+      height: 28px;
+      background: rgba(255, 255, 255, 0.16);
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      color: #ffffff;
+    }
+
+    .sidebar-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .nav-btn {
+      width: 100%;
+      min-block-size: 38px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 9px 12px;
+      border-radius: 17px;
+      border: none;
+      background: transparent;
+      color: #e3eed8;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+    }
+    .nav-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .nav-btn:hover { background: rgba(255, 255, 255, 0.10); color: #ffffff; }
+    .nav-btn:active { background: rgba(0, 0, 0, 0.15); }
+    .nav-btn.active { background: #ffffff; color: var(--green-dark); }
+    .nav-btn.active svg { stroke: var(--green-dark); }
+
+    .nav-spacer { flex: 1; }
+
+    .session-box {
+      border-top: 1px solid rgba(255, 255, 255, 0.18);
+      padding: 10px 8px 2px;
+      color: #e3eed8;
+    }
+    .session-title { font-size: 12px; font-weight: 700; color: #ffffff; }
+    .session-sub { font-size: 11px; color: #d2e2c3; margin-top: 2px; line-height: 1.4; }
+
+    /* Main area */
+    .main-area {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    /* Top status strip: shown only when a module is missing or the rover is
+       tilted. When every module is present and the rover is level there is no
+       message at all, so the strip is hidden. */
+    .top-alert-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      background: var(--red-bg);
+      border: 1px solid var(--red-line);
+      color: var(--red-text);
+      flex-wrap: wrap;
+    }
+    .top-alert-strip.show { display: flex; }
+    .top-alert-strip.ok { background: var(--good-bg); border-color: var(--good-line); color: var(--good); }
+    .top-alert-strip.warn { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-text); }
+    .top-alert-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .top-alert-chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+
+    /* Chips */
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 10px;
+      border-radius: 12px;
+      font-size: 11px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .chip.gray { background: #262625; color: var(--muted); }
+    .chip.green { background: var(--good-bg); color: var(--good); }
+    .chip.orange { background: var(--warn-bg); color: var(--warn-text); }
+    .chip.red { background: var(--red-bg); color: var(--red-text); }
+    .chip.blue { background: var(--blue-bg); color: var(--blue-text); }
+
+    /* Status banners */
+    .status-banner {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      border: 1px solid transparent;
+    }
+    .status-banner.show { display: flex; }
+    .status-banner.red { background: var(--red-bg); border-color: var(--red-line); color: var(--red-text); font-weight: 600; }
+    .status-banner.green { background: var(--good-bg); border-color: var(--good-line); color: var(--good); }
+    .status-banner.blue { background: var(--blue-bg); border-color: #123a66; color: var(--blue-text); }
+    .status-banner.orange { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-text); }
+    .status-banner.gray { background: var(--card); border-color: var(--line); color: var(--muted); }
+
+    /* Tabs */
+    .tab-pane {
+      display: none;
+      flex: 1;
+      flex-direction: column;
+      gap: 12px;
+      min-height: 0;
+    }
+    .tab-pane.active { display: flex; }
+
+    /* Cards */
+    .card {
+      background: var(--card);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card-title { font-size: 16px; font-weight: 700; }
+
+    .inset-box {
+      background: var(--inset);
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .control-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(300px, 4fr);
+      gap: 12px;
+      align-items: start;
+    }
+    .control-right { display: flex; flex-direction: column; gap: 12px; }
+
+    /* Manual / Automatic segmented toggle */
+    .mode-segmented {
+      display: inline-flex;
+      align-self: center;
+      background: var(--bg);
+      border-radius: 17px;
+      padding: 3px;
+    }
+    .mode-seg-btn {
+      min-block-size: 30px;
+      padding: 5px 20px;
+      border-radius: 14px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .mode-seg-btn:hover { background: var(--hover); color: var(--text); }
+    .mode-seg-btn:active { background: var(--press); }
+    .mode-seg-btn.active { background: var(--green); color: #ffffff; }
+    .mode-seg-btn.active:hover { background: var(--green-hover); }
+
+    /* Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      min-block-size: 38px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    .btn:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong); }
+    .btn:active:not(:disabled) { background: var(--press); }
+    .btn:disabled { color: #818181; cursor: not-allowed; }
+    .btn.primary { background: var(--green); color: #ffffff; border-color: var(--green); }
+    .btn.primary:hover:not(:disabled) { background: var(--green-hover); border-color: var(--green-hover); }
+    .btn.primary:active:not(:disabled) { background: var(--green-press); border-color: var(--green-press); }
+    .btn.primary:disabled { background: #293f16; border-color: #293f16; color: #818181; }
+    .btn.danger { background: var(--red-bg); color: var(--red-text); border-color: var(--red-line); }
+    .btn.danger:hover:not(:disabled) { background: #4a1414; }
+    .btn.seg.active { background: var(--green); color: #ffffff; border-color: var(--green); }
+    .btn.small { min-block-size: 32px; padding: 4px 10px; font-size: 12px; }
+    .btn.wide { width: 100%; }
+
+    select, input[type="text"], input[type="number"] {
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 7px 10px;
+      color: var(--text);
+      font-size: 13px;
+      min-block-size: 36px;
+    }
+    select { cursor: pointer; }
+    select:hover, input[type="text"]:hover, input[type="number"]:hover { border-color: var(--line-strong); }
+    select:focus, input:focus { border-color: var(--green-hover); outline: none; }
+    input[type="checkbox"] { accent-color: var(--green); width: 16px; height: 16px; cursor: pointer; }
+
+    /* Camera card */
+    .cam-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Camera controls directly under the preview: live view, camera source
+       and the segmentation overlay toggle. */
+    .cam-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .cam-controls #liveViewToggleBtn { flex: 1 1 170px; }
+    .cam-controls #camSelector { flex: 1 1 128px; min-width: 112px; }
+    .cam-controls #liveOverlayBtn { flex: 0 1 auto; }
+    @media (max-width: 540px) {
+      .cam-controls > * { flex: 1 1 100%; }
+    }
+
+    .camera-viewport {
+      position: relative;
+      aspect-ratio: 4 / 3;
+      min-height: 240px;
+      background: var(--bg);
+      border: 1.5px dashed var(--line);
+      border-radius: 8px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+    }
+    .camera-viewport:hover { border-color: var(--line-strong); }
+    .camera-viewport.has-image { border-style: solid; border-color: transparent; }
+    .camera-viewport img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: none;
+    }
+    .camera-placeholder {
+      text-align: center;
+      padding: 24px;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    /* Kept for the capture-status line, which is no longer shown in the
+       Manual panel. See setCaptureNote() for how to put it back. */
+    .capture-note {
+      text-align: center;
+      font-size: 11px;
+      color: var(--muted);
+      min-height: 14px;
+    }
+
+    /* D-pad */
+    .dpad-wrap { display: flex; justify-content: center; }
+    .dpad-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 44px);
+      grid-template-rows: repeat(3, 44px);
+      gap: 8px;
+    }
+    .pad-btn {
+      width: 44px;
+      height: 44px;
+      border-radius: 22px;
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--line);
+      font-size: 16px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
+    }
+    .pad-btn:hover { background: #252524; border-color: var(--line-strong); }
+    .pad-btn.active, .pad-btn:active { background: var(--green); border-color: var(--green); color: #ffffff; }
+    #pad-stop.active, #pad-stop:active { background: var(--red-pin); border-color: var(--red-pin); }
+
+    @media (pointer: coarse) {
+      .dpad-grid {
+        grid-template-columns: repeat(3, 58px);
+        grid-template-rows: repeat(3, 58px);
+        gap: 10px;
+      }
+      .pad-btn { width: 58px; height: 58px; border-radius: 29px; font-size: 20px; }
+      .btn, .nav-btn, .mode-seg-btn { min-block-size: 44px; }
+    }
+
+    /* Configurable keyboard shortcuts */
+    .setting-hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
+    .shortcut-list { display: flex; flex-direction: column; gap: 6px; }
+    .shortcut-row { display: flex; align-items: center; gap: 10px; }
+    .shortcut-name { flex: 1; font-size: 13px; }
+    .shortcut-key {
+      min-width: 96px;
+      padding: 6px 10px;
+      border-radius: 8px;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      color: var(--text);
+      font: inherit;
+      font-size: 12px;
+      font-weight: 700;
+      text-align: center;
+      cursor: pointer;
+    }
+    .shortcut-key:hover { background: var(--hover); border-color: var(--line-strong); }
+    .shortcut-key.listening { background: var(--green); border-color: var(--green); color: #ffffff; }
+    .shortcut-msg { font-size: 11px; color: var(--muted); min-height: 14px; }
+
+    /* Automatic survey: current and next step */
+    .survey-steps { display: flex; flex-direction: column; gap: 6px; }
+    .survey-step { display: flex; align-items: flex-start; gap: 8px; font-size: 12px; }
+    .survey-step-tag {
+      flex: none;
+      min-width: 42px;
+      padding: 2px 6px;
+      border-radius: 6px;
+      text-align: center;
+      background: var(--good-bg);
+      color: var(--good);
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .survey-step-tag.next { background: var(--inset); color: var(--muted); }
+    .survey-step-text { flex: 1; }
+
+    /* Automatic survey settings */
+    .survey-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .survey-fields label, .survey-field-label {
+      font-size: 11px;
+      color: var(--muted);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+    .survey-fields input { width: 100%; }
+    .survey-side { display: flex; gap: 6px; }
+    .survey-side .btn { flex: 1; }
+    .survey-totals { font-size: 13px; font-weight: 700; }
+    .survey-totals-sub { font-size: 11px; color: var(--muted); }
+    .survey-error {
+      font-size: 12px;
+      color: var(--red-text);
+      background: var(--red-bg);
+      border: 1px solid var(--red-line);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    @media (max-width: 430px) {
+      .survey-fields { grid-template-columns: 1fr; }
+    }
+
+    /* Progress bar */
+    .progress-bar {
+      width: 100%;
+      height: 4px;
+      background: #333332;
+      border-radius: 2px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--blue);
+    }
+
+    /* Key/value rows */
+    .kv-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 13px;
+      padding: 2px 0;
+    }
+    .kv-label { color: var(--text); }
+    .kv-val { color: var(--muted); font-weight: 600; text-align: right; }
+
+    /* Expandable status rows: tilt (roll / pitch / compass) and GPS
+       (latitude / longitude / satellites). Both share one look. */
+    .tilt-panel, .gps-panel { border-radius: 8px; margin: 0 -7px; }
+    .tilt-panel:hover, .gps-panel:hover { background: var(--hover); }
+    .tilt-toggle, .gps-toggle {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: transparent;
+      border: none;
+      border-radius: 8px;
+      padding: 5px 7px;
+      color: var(--text);
+      font-size: 13px;
+      cursor: pointer;
+      text-align: left;
+    }
+    .tilt-toggle:active, .gps-toggle:active { background: var(--press); }
+    .tilt-toggle .grow, .gps-toggle .grow { flex: 1; }
+    .tilt-state, .gps-state { font-weight: 600; color: var(--red-text); }
+    .tilt-state.ok, .gps-state.ok { color: var(--good); }
+    .tilt-state.warn, .gps-state.warn { color: var(--warn-text); }
+    .tilt-chevron { width: 14px; height: 14px; color: var(--muted); }
+    .tilt-toggle[aria-expanded="true"] .tilt-chevron,
+    .gps-toggle[aria-expanded="true"] .tilt-chevron { transform: rotate(180deg); }
+    .tilt-details, .gps-details {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 1px 15px 7px;
+    }
+    .tilt-details[hidden], .gps-details[hidden] { display: none; }
+    .tilt-details .kv-row, .gps-details .kv-row { font-size: 12px; padding: 0; }
+    .tilt-details .kv-label, .tilt-details .kv-val,
+    .gps-details .kv-label, .gps-details .kv-val { color: var(--muted); }
+
+    .details-disclosure { border-top: 1px solid var(--line); padding-top: 6px; }
+    .details-toggle-btn {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: transparent;
+      border: none;
+      border-radius: 8px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 6px 7px;
+      margin: 0 -7px;
+      width: calc(100% + 14px);
+    }
+    .details-toggle-btn:hover { background: var(--hover); color: var(--text); }
+    .details-toggle-btn:active { background: var(--press); }
+    .details-toggle-btn[aria-expanded="true"] .tilt-chevron { transform: rotate(180deg); }
+
+    /* Dialogs */
+    dialog.app-dialog {
+      margin: auto;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--card);
+      color: var(--text);
+      width: min(560px, 94vw);
+      max-height: 90dvb;
+      overflow: auto;
+    }
+    dialog.app-dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+    .dialog-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 18px;
+      border-bottom: 1px solid var(--line);
+      position: sticky;
+      top: 0;
+      background: var(--card);
+      z-index: 2;
+    }
+    .dialog-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+    .setting-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--bg);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .setting-group h3 { font-size: 13px; font-weight: 700; color: var(--text); }
+    .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+    .setting-row label { cursor: pointer; }
+
+    dialog.mobile-drawer {
+      margin: 0;
+      padding: 0;
+      border: none;
+      width: min(280px, 82vw);
+      height: 100dvb;
+      max-height: 100dvb;
+      background: var(--green);
+      color: #ffffff;
+    }
+    dialog.mobile-drawer::backdrop { background: rgba(0, 0, 0, 0.55); }
+    .drawer-inner { display: flex; flex-direction: column; height: 100%; padding: 16px 12px; gap: 8px; }
+
+    /* Field map */
+    .map-canvas-wrap {
+      flex: 1;
+      min-height: 380px;
+      background: #0e1511;
+      border-radius: 14px;
+      position: relative;
+      overflow: hidden;
+    }
+    #fieldMapCanvas { width: 100%; height: 100%; display: block; cursor: pointer; }
+
+    /* Records */
+    .records-list { display: flex; flex-direction: column; max-height: 62vh; overflow-y: auto; }
+    .rec-header, .rec-summary {
+      display: grid;
+      grid-template-columns: 1.1fr 1.5fr 1fr 1.2fr 1.1fr 1.3fr;
+      align-items: center;
+      gap: 8px;
+      padding: 9px 12px;
+    }
+    .rec-header { border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 600; color: var(--muted); }
+    .rec-item { border-bottom: 1px solid var(--line); }
+    .rec-summary { cursor: pointer; font-size: 13px; border-radius: 8px; }
+    .rec-summary:hover { background: var(--hover); }
+    .rec-summary:active { background: var(--press); }
+    .rec-item.expanded .rec-summary { background: var(--bg); }
+    .rec-detail {
+      display: none;
+      background: var(--bg);
+      border-radius: 10px;
+      margin: 4px 0 8px;
+      padding: 12px 16px;
+      gap: 18px;
+      align-items: flex-start;
+      flex-wrap: wrap;
+    }
+    .rec-item.expanded .rec-detail { display: flex; }
+    .rec-thumb {
+      width: 130px;
+      height: 96px;
+      background: #070a08;
+      border-radius: 8px;
+      object-fit: cover;
+      flex-shrink: 0;
+    }
+
+    /* Validation */
+    .metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+    .metric-card { background: var(--card); border-radius: 14px; padding: 14px 16px; }
+    .metric-label { font-size: 11px; font-weight: 600; color: var(--muted); }
+    .metric-value { font-size: 22px; font-weight: 700; margin-top: 4px; }
+    .val-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .val-table th {
+      text-align: left;
+      padding: 9px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      border-bottom: 1px solid var(--line);
+    }
+    .val-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+
+    /* Standards */
+    .standards-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .stepper {
+      display: inline-flex;
+      align-items: center;
+      background: var(--bg);
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .stepper button {
+      width: 28px;
+      height: 28px;
+      background: transparent;
+      color: var(--text);
+      border: none;
+      border-radius: 6px;
+      font-size: 15px;
+      cursor: pointer;
+    }
+    .stepper button:hover { background: var(--hover); }
+    .stepper button:active { background: var(--green); color: #ffffff; }
+    .stepper input {
+      width: 50px;
+      text-align: center;
+      background: transparent;
+      border: none;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 0;
+      min-block-size: 28px;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.6);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 1000;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal-card {
+      width: 520px;
+      max-width: 94vw;
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .legend-dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 4px;
+      margin-right: 5px;
+      vertical-align: 1px;
+    }
+
+    /* Tablet and phone */
+    @media (max-width: 960px) {
+      body { flex-direction: column; padding: 10px; gap: 10px; }
+      .sidebar { display: none; }
+      .mobile-header { display: flex; }
+      .control-grid, .standards-grid { grid-template-columns: 1fr; }
+      .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .rec-header, .rec-summary { grid-template-columns: 72px 1fr 80px; }
+      .rec-header > :nth-child(n+4), .rec-summary > :nth-child(n+4) { display: none; }
+      .camera-viewport { min-height: 200px; }
+    }
+
+    @media (max-width: 520px) {
+      .metrics-grid { grid-template-columns: 1fr; }
+      .top-alert-strip { font-size: 12px; padding: 8px 12px; }
+    }
+  </style>
+</head>
+<body>
+  <!-- Skip Link for Keyboard / Screen Reader Accessibility -->
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <!-- Centralized Polite Live Announcer -->
+  <div id="a11yAnnouncer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- Mobile Top Header Bar (visible < 960px) -->
+  <header class="mobile-header">
+    <button type="button" class="mobile-menu-btn" id="mobileMenuOpenBtn" aria-label="Open navigation menu" aria-expanded="false" onclick="openMobileDrawer()">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+      <span style="font-weight:700; font-size:16px;">RiceTrack</span>
+      <span id="mobilePageTitle" style="font-size:12px; opacity:0.85; font-weight:600;">· Control</span>
+    </div>
+    <button type="button" class="mobile-menu-btn" aria-label="Open settings" onclick="openSettingsDialog()">
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+    </button>
+  </header>
+
+  <!-- Sidebar -->
+  <aside class="sidebar" aria-label="Sidebar">
+    <div class="brand">
+      <div class="brand-badge">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+      </div>
+      <div class="brand-title">RiceTrack</div>
+    </div>
+
+    <nav class="sidebar-nav" aria-label="Primary">
+      <button type="button" class="nav-btn active" data-tab="control" aria-current="page" onclick="switchTab('control')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+        Control
+      </button>
+      <button type="button" class="nav-btn" data-tab="map" onclick="switchTab('map')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+        Field map
+      </button>
+      <button type="button" class="nav-btn" data-tab="records" onclick="switchTab('records')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        Records
+      </button>
+      <button type="button" class="nav-btn" data-tab="validation" onclick="switchTab('validation')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Validation
+      </button>
+      <button type="button" class="nav-btn" data-tab="standards" onclick="switchTab('standards')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        Standards
+      </button>
+      <button type="button" class="nav-btn" onclick="openSettingsDialog()">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        Settings
+      </button>
+    </nav>
+
+    <div class="nav-spacer"></div>
+
+    <div class="session-box">
+      <div class="session-title">Session 07</div>
+      <div class="session-sub">PhilRice Muñoz<br><span id="sessionModeLbl">Offline mode</span></div>
+    </div>
+  </aside>
+
+  <!-- Mobile Slide-Out Navigation Drawer (Native <dialog>) -->
+  <dialog id="mobileNavDrawer" class="mobile-drawer" aria-label="Navigation menu">
+    <div class="drawer-inner">
+      <div style="display:flex; align-items:center; justify-content:space-between; padding:4px 6px 14px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+          <span style="font-size:18px; font-weight:700;">RiceTrack</span>
+        </div>
+        <button type="button" class="mobile-menu-btn" aria-label="Close navigation menu" onclick="closeMobileDrawer()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <nav class="sidebar-nav" aria-label="Mobile navigation">
+        <button type="button" class="nav-btn active" data-tab="control" onclick="switchTab('control'); closeMobileDrawer();">Control</button>
+        <button type="button" class="nav-btn" data-tab="map" onclick="switchTab('map'); closeMobileDrawer();">Field map</button>
+        <button type="button" class="nav-btn" data-tab="records" onclick="switchTab('records'); closeMobileDrawer();">Records</button>
+        <button type="button" class="nav-btn" data-tab="validation" onclick="switchTab('validation'); closeMobileDrawer();">Validation</button>
+        <button type="button" class="nav-btn" data-tab="standards" onclick="switchTab('standards'); closeMobileDrawer();">Standards</button>
+        <button type="button" class="nav-btn" onclick="closeMobileDrawer(); openSettingsDialog();">Settings</button>
+      </nav>
+      <div class="nav-spacer"></div>
+      <div class="session-box">
+        <div class="session-title">Session 07</div>
+        <div class="session-sub">PhilRice Muñoz · ESP32 AP</div>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Settings dialog -->
+  <dialog id="settingsDialog" class="app-dialog" aria-labelledby="settingsDialogTitle">
+    <div class="dialog-header">
+      <h2 id="settingsDialogTitle" style="font-size:16px; font-weight:700;">Settings</h2>
+      <button type="button" class="btn small" aria-label="Close settings" onclick="closeSettingsDialog()">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <div class="setting-group">
+        <h3>Display</h3>
+        <div class="setting-row">
+          <label for="chkHighContrast">High contrast (bright sunlight)</label>
+          <input type="checkbox" id="chkHighContrast" onchange="applyPrefContrast(this.checked)" />
+        </div>
+        <div class="setting-row">
+          <label for="selFontSize">Text size</label>
+          <select id="selFontSize" onchange="applyPrefFont(this.value)">
+            <option value="normal">Normal</option>
+            <option value="large">Large</option>
+          </select>
+        </div>
+        <div class="setting-row">
+          <label for="chkReducedMotion">Reduce motion</label>
+          <input type="checkbox" id="chkReducedMotion" onchange="applyPrefMotion(this.checked)" />
+        </div>
+        <div class="setting-row">
+          <label for="chkHaptic">Vibrate on button press (phones)</label>
+          <input type="checkbox" id="chkHaptic" checked onchange="applyPrefHaptic(this.checked)" />
+        </div>
+      </div>
+
+      <!-- Camera source and the segmentation overlay toggle now live on the
+           Control tab, under the camera preview next to Start Live View. -->
+
+      <div class="setting-group">
+        <h3>Compass (MPU-6050)</h3>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn small" onclick="sendEsp32Quick('reset_yaw')">Zero heading</button>
+          <button type="button" class="btn small" onclick="sendEsp32Quick('flip_gyro')">Flip sign</button>
+          <button type="button" class="btn small" onclick="sendEsp32Turn('left', 90)">Turn 90&deg; left</button>
+          <button type="button" class="btn small" onclick="sendEsp32Turn('right', 90)">Turn 90&deg; right</button>
+        </div>
+      </div>
+
+      <div class="setting-group" id="shortcutSettings">
+        <h3>Keyboard shortcuts</h3>
+        <p class="setting-hint">
+          Click an action's key, then press the key you want to use for it.
+          Press Esc to cancel.
+        </p>
+        <div class="shortcut-list" id="shortcutList"></div>
+        <div class="shortcut-msg" id="shortcutMsg" role="status"></div>
+        <div>
+          <button type="button" class="btn small" onclick="resetShortcuts()">Reset to defaults</button>
+        </div>
+        <a href="/api/manuals/download.pdf" class="btn">Download PDF manual</a>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Main content -->
+  <main class="main-area" id="main-content" tabindex="-1">
+    <h1 class="visually-hidden" id="pageTitle">Control</h1>
+
+    <!-- Status strip: reports only whether the Raspberry Pi and the ESP32 are
+         connected. Hidden entirely while both are up. Camera, IMU, GPS and
+         tilt are reported on their own rows in the Capturing card. -->
+    <div class="top-alert-strip" id="topAlertStrip" role="status">
+      <div class="top-alert-left">
+        <svg class="icon" id="topAlertIcon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        <span id="topAlertText"></span>
+      </div>
+      <div class="top-alert-chips">
+        <span class="chip gray" id="motorLinkChip">ESP32: checking</span>
+        <span class="chip gray" id="gpsTopChip" style="display:none;">GPS: no fix</span>
+      </div>
+    </div>
+
+    <!-- Auto-drive reminder (only while auto train is running) -->
+    <div class="status-banner" id="statusBanner" role="status">
+      <span id="statusBannerText"></span>
+    </div>
+
+    <!-- Scene alert: shown only when a person (red) or object (orange) is in view -->
+    <div class="status-banner" id="sceneBanner" role="alert">
+      <span id="sceneBannerText"></span>
+    </div>
+    <section class="tab-pane active" id="tab-control" aria-label="Rover control">
+      <div class="control-grid">
+        <!-- Left: camera -->
+        <div class="card">
+          <div class="cam-head">
+            <span class="chip gray" id="sourceChip">No Camera</span>
+            <span class="chip gray" id="statusChip">No image</span>
+          </div>
+
+          <input type="file" id="photoInput" accept="image/*" style="display:none;" onchange="uploadPhotoFile(this)" />
+          <div class="camera-viewport" id="cameraViewport" onclick="onViewportClick()" title="Click to upload a photo">
+            <img id="liveStreamImg" alt="Live rover camera view" />
+            <img id="stillImg" alt="Captured or uploaded photo" />
+            <div class="camera-placeholder" id="cameraPlaceholder">No camera detected. Click to add image</div>
+          </div>
+
+          <!-- Camera controls: live view, camera source, segmentation overlay -->
+          <div class="cam-controls" role="group" aria-label="Camera controls">
+            <button type="button" class="btn" id="liveViewToggleBtn" onclick="toggleLiveView()" title="Show the rover camera feed in this display">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3z"/></svg>
+              <span id="liveViewLabel">Start Live View</span>
+            </button>
+
+            <select id="camSelector" aria-label="Camera source" title="Camera source" onchange="changeCamera(this.value)">
+              <option value="0">Pi camera (0)</option>
+              <option value="1">Camera 1</option>
+              <option value="2">Camera 2</option>
+            </select>
+
+            <button type="button" class="btn seg" id="liveOverlayBtn" aria-pressed="false"
+              title="Show the segmentation mask on the live view" onclick="toggleLiveOverlay()">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5-9 4.5z"/><path d="m3 12 9 4.5L21 12M3 16.5 12 21l9-4.5"/></svg>
+              <span>Segmentation</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Right: controls + capturing -->
+        <div class="control-right">
+          <div class="card" style="gap:14px;">
+            <div class="mode-segmented" role="group" aria-label="Drive mode">
+              <button type="button" class="mode-seg-btn active" id="btnModeManual" aria-pressed="true" onclick="setControlPanelMode('manual')">Manual</button>
+              <button type="button" class="mode-seg-btn" id="btnModeAutomatic" aria-pressed="false" onclick="setControlPanelMode('automatic')">Automatic</button>
+            </div>
+
+            <!-- Manual -->
+            <div id="manualModePanel" style="display:flex; flex-direction:column; gap:14px;">
+              <div class="dpad-wrap">
+                <div class="dpad-grid" role="group" aria-label="Drive pad">
+                  <div></div>
+                  <button type="button" class="pad-btn" id="pad-forward" aria-label="Forward" title="Forward"
+                    onmousedown="sendDrive('forward')" onmouseup="releaseDrive()" onmouseleave="releaseDrive()"
+                    ontouchstart="sendDrive('forward'); event.preventDefault();" ontouchend="releaseDrive(); event.preventDefault();" ontouchcancel="releaseDrive();">&uarr;</button>
+                  <div></div>
+                  <button type="button" class="pad-btn" id="pad-left" aria-label="Left" title="Left"
+                    onmousedown="sendDrive('left')" onmouseup="releaseDrive()" onmouseleave="releaseDrive()"
+                    ontouchstart="sendDrive('left'); event.preventDefault();" ontouchend="releaseDrive(); event.preventDefault();" ontouchcancel="releaseDrive();">&larr;</button>
+                  <button type="button" class="pad-btn" id="pad-stop" aria-label="Stop" title="Stop" onclick="sendDrive('stop')">&#9634;</button>
+                  <button type="button" class="pad-btn" id="pad-right" aria-label="Right" title="Right"
+                    onmousedown="sendDrive('right')" onmouseup="releaseDrive()" onmouseleave="releaseDrive()"
+                    ontouchstart="sendDrive('right'); event.preventDefault();" ontouchend="releaseDrive(); event.preventDefault();" ontouchcancel="releaseDrive();">&rarr;</button>
+                  <div></div>
+                  <button type="button" class="pad-btn" id="pad-backward" aria-label="Backward" title="Backward"
+                    onmousedown="sendDrive('backward')" onmouseup="releaseDrive()" onmouseleave="releaseDrive()"
+                    ontouchstart="sendDrive('backward'); event.preventDefault();" ontouchend="releaseDrive(); event.preventDefault();" ontouchcancel="releaseDrive();">&darr;</button>
+                  <div></div>
+                </div>
+              </div>
+
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                <button type="button" class="btn" id="uploadBtn" onclick="onUploadBtnClick()">
+                  <svg class="icon" id="uploadBtnIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+                  <span id="uploadBtnLabel">Upload Photo</span>
+                </button>
+                <button type="button" class="btn primary" id="captureBtn" onclick="onCaptureBtnClick()">Capture</button>
+              </div>
+
+              <button type="button" class="btn wide" id="manualControlsBtn" onclick="openKeyboardSettings()"
+                title="View and change the keyboard controls">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+                <span>Controls</span>
+              </button>
+            </div>
+
+            <!-- Automatic: number of captures, spacing, and which side the crop is on -->
+            <div id="automaticModePanel" style="display:none; flex-direction:column; gap:12px;">
+              <div class="inset-box">
+                <div class="kv-row">
+                  <span style="font-weight:700;">Automatic survey</span>
+                  <span class="chip gray" id="surveyStatusChip">Standby</span>
+                </div>
+
+                <div class="survey-fields">
+                  <label for="surveyCaptures">Number of captures
+                    <input type="number" id="surveyCaptures" value="3" min="1" max="30" step="1"
+                      inputmode="numeric" oninput="refreshSurveyTotals()" />
+                  </label>
+                  <label for="surveyDistance">Distance between captures (m)
+                    <input type="number" id="surveyDistance" value="3" min="0.5" max="50" step="0.5"
+                      inputmode="decimal" oninput="refreshSurveyTotals()" />
+                  </label>
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                  <span class="survey-field-label">Crop location</span>
+                  <div class="survey-side" role="group" aria-label="Crop location">
+                    <button type="button" class="btn seg active" id="surveySideLeft" aria-pressed="true"
+                      onclick="setSurveySide('left')">Left</button>
+                    <button type="button" class="btn seg" id="surveySideRight" aria-pressed="false"
+                      onclick="setSurveySide('right')">Right</button>
+                  </div>
+                </div>
+
+                <div class="survey-totals" id="surveyTotals">3 captures &times; 3 m = 9 m total</div>
+                <div class="survey-totals-sub" id="surveyTotalsSub">&mdash;</div>
+              </div>
+
+              <div class="inset-box" id="surveyLiveBox" style="display:none;">
+                <div class="kv-row">
+                  <span id="surveyPhaseText" style="font-weight:600; font-size:12px;">Starting&hellip;</span>
+                  <span id="surveyCaptureTag" style="font-size:11px; color:var(--muted);">0 saved</span>
+                </div>
+                <div class="progress-bar"><div class="progress-fill" id="surveyProgressFill"></div></div>
+                <div class="kv-row" style="font-size:11px;">
+                  <span id="surveyTimerText" style="color:var(--muted);">0s</span>
+                  <span id="surveyDistText" style="color:var(--muted);">0 m</span>
+                </div>
+              </div>
+
+              <div class="survey-error" id="surveyError" style="display:none;" role="alert"></div>
+
+              <button type="button" class="btn primary wide" id="surveyActionBtn" onclick="onSurveyActionClick()">Start survey</button>
+
+              <!-- Where the rover is in the cycle, and what it does next -->
+              <div class="survey-steps">
+                <div class="survey-step">
+                  <span class="survey-step-tag">Now</span>
+                  <span class="survey-step-text" id="surveyStepNow">Not started</span>
+                </div>
+                <div class="survey-step">
+                  <span class="survey-step-tag next">Next</span>
+                  <span class="survey-step-text" id="surveyStepNext">&mdash;</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Capturing -->
+          <div class="card" style="gap:10px;">
+            <div class="kv-row">
+              <h2 class="card-title">Capturing</h2>
+              <span class="chip gray" id="captureIdChip">Not saved</span>
+            </div>
+
+            <div class="kv-row">
+              <span class="kv-label">Image</span>
+              <span class="kv-val" id="telCamera">No image</span>
+            </div>
+
+            <div class="tilt-panel">
+              <button type="button" class="tilt-toggle" id="tiltToggle" aria-expanded="false" aria-controls="tiltDetails" onclick="toggleTiltDetails()">
+                <span>Tilt</span>
+                <span class="grow"></span>
+                <span class="tilt-state" id="tiltState">No IMU detected</span>
+                <svg class="icon tilt-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="tilt-details" id="tiltDetails" hidden>
+                <div class="kv-row"><span class="kv-label">Roll</span><span class="kv-val" id="rollVal">&mdash;</span></div>
+                <div class="kv-row"><span class="kv-label">Pitch</span><span class="kv-val" id="pitchVal">&mdash;</span></div>
+                <div class="kv-row"><span class="kv-label">Compass</span><span class="kv-val" id="yawVal">&mdash;</span></div>
+              </div>
+            </div>
+
+            <div class="gps-panel">
+              <button type="button" class="gps-toggle" id="gpsToggle" aria-expanded="false" aria-controls="gpsDetails" onclick="toggleGpsDetails()">
+                <span>GPS</span>
+                <span class="grow"></span>
+                <span class="gps-state" id="gpsStateLabel">No GPS detected</span>
+                <svg class="icon tilt-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="gps-details" id="gpsDetails" hidden>
+                <div class="kv-row"><span class="kv-label">Latitude</span><span class="kv-val" id="gpsLatVal">&mdash;</span></div>
+                <div class="kv-row"><span class="kv-label">Longitude</span><span class="kv-val" id="gpsLonVal">&mdash;</span></div>
+                <div class="kv-row"><span class="kv-label">Satellites</span><span class="kv-val" id="gpsSatsVal">&mdash;</span></div>
+              </div>
+            </div>
+
+            <div class="kv-row" style="align-items:flex-start;">
+              <span class="kv-label">Analysis</span>
+              <span class="kv-val" id="telSummary" style="font-weight:400; max-width:72%;"></span>
+            </div>
+
+            <div class="details-disclosure">
+              <button type="button" class="details-toggle-btn" id="btnHwDetails" aria-expanded="false" aria-controls="hwDetailsBox" onclick="toggleHwDetails()">
+                <span>Hardware diagnostics</span>
+                <svg class="icon tilt-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div id="hwDetailsBox" style="display:none; flex-direction:column; gap:4px; padding-top:6px;">
+                <div class="kv-row"><span class="kv-label">ESP32 link</span><span class="kv-val" id="telEsp32Link">Disconnected</span></div>
+                <div class="kv-row"><span class="kv-label">Left motor driver</span><span class="kv-val" id="telLeftMotor">--</span></div>
+                <div class="kv-row"><span class="kv-label">Right motor driver</span><span class="kv-val" id="telRightMotor">--</span></div>
+                <div class="kv-row"><span class="kv-label">Auto path log</span><span class="kv-val" id="telAutoPath" style="font-weight:400;">Standby</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: FIELD MAP -->
+    <section class="tab-pane" id="tab-map">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <span class="chip gray">Session: PhilRice plots</span>
+        <span class="chip gray">All statuses</span>
+        <div style="flex:1;"></div>
+        <span class="chip gray" id="mapPathChip">Auto path: 0 cycles</span>
+      </div>
+
+      <div class="map-canvas-wrap">
+        <canvas id="fieldMapCanvas"></canvas>
+      </div>
+
+      <div style="display:flex; gap:18px; font-size:12px; color:var(--muted); font-weight:600; flex-wrap:wrap;">
+        <span><i class="legend-dot" style="background:var(--good);"></i>Healthy (3)</span>
+        <span><i class="legend-dot" style="background:var(--red-pin);"></i>Needs inspection (2)</span>
+        <span><i class="legend-dot" style="background:var(--blue);"></i>Auto train GPS path</span>
+        <span>Click a pin, then its popup, to open the record</span>
+      </div>
+    </section>
+
+    <!-- TAB 3: RECORDS -->
+    <section class="tab-pane" id="tab-records">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <select id="recMonthFilter" onchange="loadRecords()"><option value="All">All Months</option></select>
+        <select id="recPlotFilter" onchange="loadRecords()"><option value="All">All Plots</option></select>
+        <select id="recVariantFilter" onchange="loadRecords()"><option value="All">All Variants</option></select>
+        <select id="recStatusFilter" onchange="loadRecords()"><option value="All">All Statuses</option></select>
+        <div style="flex:1;"></div>
+        <a href="/api/records/export.csv" class="btn">Export CSV</a>
+      </div>
+
+      <div class="card" style="flex:1;">
+        <div class="rec-header">
+          <div>ID</div>
+          <div>CAPTURED</div>
+          <div>PLOT</div>
+          <div>AVG HEIGHT</div>
+          <div>MEDIAN HUE</div>
+          <div>STATUS</div>
+        </div>
+        <div class="records-list" id="recordsList"></div>
+        <div style="font-size:12px; color:var(--muted); padding-top:4px;">
+          Preliminary assessment for decision support. Confirm with an agricultural specialist.
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: VALIDATION -->
+    <section class="tab-pane" id="tab-validation">
+      <div style="display:flex; align-items:center; justify-content:space-between;">
+        <span class="chip gray" id="valSummaryChip">0 paired samples</span>
+        <a href="/api/validation/export.csv" class="btn">Export CSV</a>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div class="metric-label">Height MAE</div>
+          <div class="metric-value" id="valHeightMae">--</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Height RMSE</div>
+          <div class="metric-value" id="valHeightRmse">--</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Median hue MAE</div>
+          <div class="metric-value" id="valHueMae">--</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Median hue RMSE</div>
+          <div class="metric-value" id="valHueRmse">--</div>
+        </div>
+      </div>
+
+      <div style="font-size:12px; color:var(--muted);">
+        Validation uses the configured LCC thresholds. CV Hue is the median of segmented pixels; CIELAB is stored as supporting color data.
+      </div>
+
+      <div class="card" style="flex:1;">
+        <div class="kv-row">
+          <span style="font-size:16px; font-weight:700;">Paired Field Measurements</span>
+          <button class="btn primary" onclick="openValidationModal()">+ Add Manual Reading</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="val-table">
+            <thead>
+              <tr>
+                <th>Capture</th>
+                <th>CV height</th>
+                <th>Ref height</th>
+                <th>Height err</th>
+                <th>CV median hue</th>
+                <th>Ref hue</th>
+                <th>Hue err</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody id="valTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: STANDARDS -->
+    <section class="tab-pane" id="tab-standards">
+      <div>
+        <select id="stdVariety">
+          <option>Variety: NSIC Rc 222 (Tubigan 18)</option>
+        </select>
+      </div>
+
+      <div class="standards-grid">
+        <div class="card">
+          <div style="font-size:15px; font-weight:700;">Leaf Color (HSV Hue)</div>
+          <div style="font-size:12px; color:var(--muted);">
+            Median HSV Hue is used for leaf classification; CIELAB L*a*b* is logged alongside each sample.
+          </div>
+          <canvas id="hueBarCanvas" height="46" style="width:100%; height:46px;"></canvas>
+          <div class="kv-row">
+            <span class="kv-label">Healthy Hue Band</span>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <div class="stepper">
+                <button onclick="stepInput('stdHueLo', -1)">−</button>
+                <input type="number" id="stdHueLo" min="25" max="85" value="48" onchange="updateStandardsPreview()" />
+                <button onclick="stepInput('stdHueLo', 1)">+</button>
+              </div>
+              <span style="color:var(--muted); font-weight:600;">to</span>
+              <div class="stepper">
+                <button onclick="stepInput('stdHueHi', -1)">−</button>
+                <input type="number" id="stdHueHi" min="25" max="85" value="75" onchange="updateStandardsPreview()" />
+                <button onclick="stepInput('stdHueHi', 1)">+</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-size:15px; font-weight:700;">Plant Height</div>
+          <div class="kv-row">
+            <span class="kv-label">Healthy Height Range</span>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <div class="stepper">
+                <button onclick="stepInput('stdHeightLo', -1)">−</button>
+                <input type="number" id="stdHeightLo" min="10" max="250" value="98" onchange="updateStandardsPreview()" />
+                <button onclick="stepInput('stdHeightLo', 1)">+</button>
+              </div>
+              <span style="color:var(--muted); font-weight:600;">to</span>
+              <div class="stepper">
+                <button onclick="stepInput('stdHeightHi', -1)">−</button>
+                <input type="number" id="stdHeightHi" min="10" max="250" value="101" onchange="updateStandardsPreview()" />
+                <button onclick="stepInput('stdHeightHi', 1)">+</button>
+              </div>
+              <span style="color:var(--muted); font-weight:700;">cm</span>
+            </div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">Camera Mounting Height</span>
+            <div style="display:flex; align-items:center; gap:6px;">
+              <div class="stepper">
+                <button type="button" onclick="stepInput('stdPoleHeight', -0.1)">−</button>
+                <input type="number" id="stdPoleHeight" min="0.3" max="3.0" step="0.1" value="1.2" onchange="updateStandardsPreview()" />
+                <button type="button" onclick="stepInput('stdPoleHeight', 0.1)">+</button>
+              </div>
+              <span style="color:var(--muted); font-weight:700;">m</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-size:15px; font-weight:700;">Capture &amp; Auto-Drive Limits</div>
+          <div class="kv-row">
+            <span class="kv-label">GPS readings per capture</span>
+            <div class="stepper">
+              <button onclick="stepInput('stdGpsN', -1)">−</button>
+              <input type="number" id="stdGpsN" min="1" max="30" value="5" onchange="updateStandardsPreview()" />
+              <button onclick="stepInput('stdGpsN', 1)">+</button>
+            </div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">Max tilt angle (°)</span>
+            <div class="stepper">
+              <button onclick="stepInput('stdTilt', -1)">−</button>
+              <input type="number" id="stdTilt" min="1" max="45" value="15" onchange="updateStandardsPreview()" />
+              <button onclick="stepInput('stdTilt', 1)">+</button>
+            </div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">Train Auto-Drive cycle (s)</span>
+            <div class="stepper">
+              <button onclick="stepInput('stdAutoS', -1)">−</button>
+              <input type="number" id="stdAutoS" min="1" max="60" value="5" onchange="updateStandardsPreview()" />
+              <button onclick="stepInput('stdAutoS', 1)">+</button>
+            </div>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">Speed factor (seconds / meter)</span>
+            <div class="stepper">
+              <button onclick="stepInput('stdSecPerMeter', -0.5)">−</button>
+              <input type="number" id="stdSecPerMeter" min="0.5" max="30" step="0.5" value="3.0" onchange="updateStandardsPreview()" />
+              <button onclick="stepInput('stdSecPerMeter', 0.5)">+</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div style="font-size:15px; font-weight:700;">Calibration Info</div>
+          <div class="kv-row">
+            <span class="kv-label">Variety</span>
+            <span class="kv-val">NSIC Rc 222 (Tubigan 18)</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">Reference</span>
+            <span class="kv-val" style="color:var(--good);">IRRI 4-Panel LCC</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-label">Validated by</span>
+            <span class="kv-val">Sir Jasper Talada</span>
+          </div>
+          <div style="display:flex; gap:10px; margin-top:auto;">
+            <button class="btn" style="flex:1;" onclick="resetStandardsDefaults()">Reset Defaults</button>
+            <button class="btn primary" id="saveStdBtn" style="flex:2;" onclick="saveStandards()">Save Standards</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Manual Validation Modal -->
+  <div class="modal-backdrop" id="valModal">
+    <div class="modal-card">
+      <div style="font-size:16px; font-weight:700;">Add Manual Validation Reading</div>
+      <div style="font-size:12px; color:var(--muted);">
+        Enter a reference measurement for an existing CV record. Reference values are stored in the validation table without modifying the original record.
+      </div>
+      <div class="kv-row">
+        <span class="kv-label">CV Record</span>
+        <select id="modalRecordSelect" style="width:68%;"></select>
+      </div>
+      <div class="kv-row">
+        <span class="kv-label">Reference Height (cm)</span>
+        <input type="number" id="modalManualHeight" step="0.5" min="1" max="300" value="99.5" style="width:140px;" />
+      </div>
+      <div class="kv-row">
+        <span class="kv-label">Reference Hue (0–179)</span>
+        <input type="number" id="modalManualHue" step="1" min="0" max="179" value="58.5" style="width:140px;" />
+      </div>
+      <div class="kv-row">
+        <span class="kv-label">Notes</span>
+        <input type="text" id="modalNotes" placeholder="Optional observer or calibration note" style="width:68%;" />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:6px;">
+        <button class="btn" onclick="closeValidationModal()">Cancel</button>
+        <button class="btn primary" onclick="submitValidationReading()">Save Reading</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let state = {
+      activeTab: "control",
+      liveOverlay: false,      // segmentation overlay (camera controls under the preview)
+      liveActive: false,       // live view is off until "Start Live View" is pressed
+      camConnected: false,
+      imuOk: false,
+      roll: 0, pitch: 0, yaw: 0,
+      gpsFix: false,
+      modulesMissing: [],      // keys of modules the server reports as absent
+      lastTopAlert: "",        // last message announced in the top status strip
+      serverReachable: true,   // false once a telemetry poll fails outright
+      surveyActive: false,     // automatic survey currently executing
+      surveyCal: null,         // drive / turn / capture calibration from the server
+      lastSurvey: null,        // last survey status, for the step readout
+      // Photo shown in the viewport (uploaded or captured), Nov 10 flow:
+      //   Upload Photo / Capture  ->  review  ->  Evaluate  ->  saved
+      image: null,             // { kind: "upload"|"capture", file, originalUrl, segmentedUrl }
+      showingSegmented: false,
+      saved: false,
+      busy: false,
+      savedNote: "",
+      autoActive: false,
+      autoIntervalS: 5,
+      standards: { hue: [48, 75], height: [98, 101], gps_n: 5, tilt: 15, auto_drive_s: 5 },
+      autoPath: [],
+      selectedMapPin: "A-02-06"
+    };
+
+    const MAP_PINS = [
+      { id: "A-01-03", x: 0.145, y: 0.79, bad: false, r: 6.0, acc: 1.6, when: "10:12 AM", detail: "Plot A-01 · 99.4 cm · hue 50 · healthy green" },
+      { id: "A-03-01", x: 0.310, y: 0.79, bad: false, r: 6.0, acc: 1.9, when: "10:31 AM", detail: "Plot A-02 · 99.9 cm · hue 49 · healthy green" },
+      { id: "A-03-02", x: 0.485, y: 0.79, bad: false, r: 6.0, acc: 1.4, when: "10:44 AM", detail: "Plot A-02 · 98.7 cm · hue 55 · healthy green" },
+      { id: "A-02-02", x: 0.665, y: 0.79, bad: true,  r: 6.0, acc: 2.1, when: "10:59 AM", detail: "Plot A-03 · 100.1 cm · hue 43 · light green" },
+      { id: "A-02-06", x: 0.840, y: 0.79, bad: true,  r: 9.0, acc: 1.8, when: "11:53 AM", detail: "Plot A-04 · 96.2 cm · hue 42 · maturing panicles" }
+    ];
+
+    let uiPrefs = {
+      contrast: localStorage.getItem("rt_contrast") || "normal",
+      font: localStorage.getItem("rt_font") || "normal",
+      motion: localStorage.getItem("rt_motion") || "normal",
+      haptic: localStorage.getItem("rt_haptic") !== "false",
+      controlPanelMode: "manual"
+    };
+
+    function announceStatus(msg) {
+      const el = document.getElementById("a11yAnnouncer");
+      if (!el) return;
+      el.textContent = "";
+      setTimeout(() => { el.textContent = msg; }, 30);
+    }
+
+    function triggerHaptic(ms = 18) {
+      if (uiPrefs.haptic && navigator.vibrate) {
+        try { navigator.vibrate(ms); } catch (e) {}
+      }
+    }
+
+    function applyPrefContrast(enabled) {
+      uiPrefs.contrast = enabled ? "high" : "normal";
+      localStorage.setItem("rt_contrast", uiPrefs.contrast);
+      document.documentElement.dataset.contrast = enabled ? "high" : "";
+    }
+
+    function applyPrefFont(val) {
+      uiPrefs.font = val;
+      localStorage.setItem("rt_font", val);
+      document.documentElement.dataset.font = val === "large" ? "large" : "";
+    }
+
+    function applyPrefMotion(enabled) {
+      uiPrefs.motion = enabled ? "reduced" : "normal";
+      localStorage.setItem("rt_motion", uiPrefs.motion);
+      document.documentElement.dataset.motion = enabled ? "reduced" : "";
+    }
+
+    function applyPrefHaptic(enabled) {
+      uiPrefs.haptic = enabled;
+      localStorage.setItem("rt_haptic", enabled ? "true" : "false");
+    }
+
+    function initUiPrefs() {
+      const chkC = document.getElementById("chkHighContrast");
+      const selF = document.getElementById("selFontSize");
+      const chkM = document.getElementById("chkReducedMotion");
+      const chkH = document.getElementById("chkHaptic");
+      if (chkC) chkC.checked = uiPrefs.contrast === "high";
+      if (selF) selF.value = uiPrefs.font;
+      if (chkM) chkM.checked = uiPrefs.motion === "reduced";
+      if (chkH) chkH.checked = uiPrefs.haptic;
+      applyPrefContrast(uiPrefs.contrast === "high");
+      applyPrefFont(uiPrefs.font);
+      applyPrefMotion(uiPrefs.motion === "reduced");
+
+      // Light-dismiss dialogs on backdrop click
+      ["mobileNavDrawer", "settingsDialog"].forEach(id => {
+        const dlg = document.getElementById(id);
+        if (dlg) {
+          dlg.addEventListener("click", e => {
+            if (e.target === dlg) dlg.close();
+          });
+        }
+      });
+    }
+
+    function openMobileDrawer() {
+      const dlg = document.getElementById("mobileNavDrawer");
+      const btn = document.getElementById("mobileMenuOpenBtn");
+      if (dlg && !dlg.open) {
+        dlg.showModal();
+        if (btn) btn.setAttribute("aria-expanded", "true");
+      }
+    }
+
+    function closeMobileDrawer() {
+      const dlg = document.getElementById("mobileNavDrawer");
+      const btn = document.getElementById("mobileMenuOpenBtn");
+      if (dlg && dlg.open) dlg.close();
+      if (btn) btn.setAttribute("aria-expanded", "false");
+    }
+
+    function openSettingsDialog() {
+      const dlg = document.getElementById("settingsDialog");
+      if (dlg && !dlg.open) dlg.showModal();
+    }
+
+    function closeSettingsDialog() {
+      const dlg = document.getElementById("settingsDialog");
+      if (dlg && dlg.open) dlg.close();
+    }
+
+    function setControlPanelMode(mode) {
+      uiPrefs.controlPanelMode = mode;
+      const isManual = mode === "manual";
+      const btnM = document.getElementById("btnModeManual");
+      const btnA = document.getElementById("btnModeAutomatic");
+      const panM = document.getElementById("manualModePanel");
+      const panA = document.getElementById("automaticModePanel");
+      if (btnM) {
+        btnM.classList.toggle("active", isManual);
+        btnM.setAttribute("aria-pressed", isManual ? "true" : "false");
+      }
+      if (btnA) {
+        btnA.classList.toggle("active", !isManual);
+        btnA.setAttribute("aria-pressed", !isManual ? "true" : "false");
+      }
+      if (panM) panM.style.display = isManual ? "flex" : "none";
+      if (panA) panA.style.display = isManual ? "none" : "flex";
+      triggerHaptic(15);
+      announceStatus(isManual ? "Manual drive mode selected" : "Automatic roving mode selected");
+    }
+
+    function toggleLiveView() {
+      if (state.liveActive) {
+        state.liveActive = false;
+        renderViewport();
+        if (!state.image) setCaptureNote("Live preview stopped.");
+        else refreshCaptureNote();
+        announceStatus("Live view stopped");
+        return;
+      }
+      if (!state.camConnected) {
+        setCaptureNote("Camera offline. Live view is unavailable.");
+        return;
+      }
+      state.liveActive = true;
+      renderViewport();
+      setCaptureNote("Live preview on. Capture a photo for full-resolution analysis.");
+      announceStatus("Live view started");
+      triggerHaptic(15);
+    }
+
+    function liveStreamUrl() {
+      return `/api/video_feed?overlay=${state.liveOverlay ? 1 : 0}&t=${Date.now()}`;
+    }
+
+    // Segmentation overlay toggle, in the camera controls under the preview.
+    function setLiveOverlay(on, announce = true) {
+      state.liveOverlay = !!on;
+      const btn = document.getElementById("liveOverlayBtn");
+      if (btn) {
+        btn.classList.toggle("active", state.liveOverlay);
+        btn.setAttribute("aria-pressed", state.liveOverlay ? "true" : "false");
+      }
+      const img = document.getElementById("liveStreamImg");
+      if (state.liveActive && img) img.src = liveStreamUrl();
+      if (announce) {
+        announceStatus(state.liveOverlay ? "Segmentation overlay on" : "Segmentation overlay off");
+      }
+    }
+
+    function toggleLiveOverlay() {
+      triggerHaptic(15);
+      setLiveOverlay(!state.liveOverlay);
+    }
+
+    // Shows the live stream, the loaded photo, or the placeholder.
+    function renderViewport() {
+      const vp = document.getElementById("cameraViewport");
+      const live = document.getElementById("liveStreamImg");
+      const still = document.getElementById("stillImg");
+      const ph = document.getElementById("cameraPlaceholder");
+      const label = document.getElementById("liveViewLabel");
+
+      if (state.liveActive && state.camConnected) {
+        if (!live.src.includes("/api/video_feed")) live.src = liveStreamUrl();
+        live.style.display = "block";
+        still.style.display = "none";
+        ph.style.display = "none";
+        vp.classList.add("has-image");
+        label.textContent = "Stop Live View";
+        return;
+      }
+
+      if (live.src) live.removeAttribute("src");   // closes the MJPEG connection
+      live.style.display = "none";
+      label.textContent = "Start Live View";
+
+      if (state.image) {
+        const showSeg = state.showingSegmented && state.image.segmentedUrl;
+        still.src = showSeg ? state.image.segmentedUrl : state.image.originalUrl;
+        still.style.display = "block";
+        ph.style.display = "none";
+        vp.classList.add("has-image");
+        vp.title = state.image.segmentedUrl ? "Click to switch between segmented and original" : "";
+      } else {
+        still.removeAttribute("src");
+        still.style.display = "none";
+        ph.style.display = "block";
+        ph.textContent = state.camConnected
+          ? "Camera ready. Press Capture, or click to add an image"
+          : "No camera detected. Click to add image";
+        vp.classList.remove("has-image");
+        vp.title = "Click to upload a photo";
+      }
+    }
+
+    function setChip(id, text, kind) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text;
+      el.className = "chip " + kind;
+    }
+
+    function setVal(id, text, color) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text;
+      el.style.color = color || "";
+    }
+
+    // The visible capture-status line was removed from the Manual panel. The
+    // setter is kept as the one place to re-attach it: give an element the id
+    // "captureNote" and every existing status message appears there again.
+    // Until then the same states are readable from the Capturing card (status
+    // chip, Image row, Tilt row, Analysis) and the Capture button's own state.
+    function setCaptureNote(text) {
+      const el = document.getElementById("captureNote");
+      if (el) el.textContent = text || "";
+    }
+
+    function refreshSourceChip() {
+      if (state.image) return;
+      if (state.camConnected) setChip("sourceChip", "Camera Active", "green");
+      else setChip("sourceChip", "No Camera", "gray");
+    }
+
+    function isTilted() {
+      const limit = state.standards.tilt || 15;
+      return state.imuOk && Math.max(Math.abs(state.roll), Math.abs(state.pitch)) > limit;
+    }
+
+    // Capture is locked while the rover is tilted; a loaded photo can always be evaluated.
+    function updateCaptureEnabled() {
+      const btn = document.getElementById("captureBtn");
+      if (!btn) return;
+      btn.disabled = state.busy || (state.image ? state.saved : isTilted());
+    }
+
+    function refreshCaptureNote() {
+      if (state.busy) return;
+      if (!state.image) {
+        if (isTilted()) setCaptureNote("Capture locked until the rover is level");
+        else if (state.liveActive) setCaptureNote("Live preview on. Capture a photo for full-resolution analysis.");
+        else if (state.camConnected) setCaptureNote("Ready to capture");
+        else setCaptureNote("Camera offline. Upload a photo");
+      } else if (state.saved) {
+        setCaptureNote(state.savedNote);
+      } else {
+        setCaptureNote("Ready to evaluate");
+      }
+    }
+
+    function setImageMode(active) {
+      const label = document.getElementById("uploadBtnLabel");
+      const icon = document.getElementById("uploadBtnIcon");
+      const cap = document.getElementById("captureBtn");
+      if (active) {
+        label.textContent = "Cancel";
+        icon.innerHTML = '<path d="M18 6 6 18M6 6l12 12"/>';
+        cap.textContent = "Evaluate";
+      } else {
+        label.textContent = "Upload Photo";
+        icon.innerHTML = '<path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/>';
+        cap.textContent = "Capture";
+      }
+    }
+
+    // Shared expand / collapse for the Tilt and GPS status rows.
+    function toggleStatusDetails(btnId, boxId) {
+      const btn = document.getElementById(btnId);
+      const box = document.getElementById(boxId);
+      if (!btn || !box) return;
+      const open = btn.getAttribute("aria-expanded") !== "true";
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+      box.hidden = !open;
+    }
+
+    function toggleTiltDetails() {
+      toggleStatusDetails("tiltToggle", "tiltDetails");
+    }
+
+    function toggleGpsDetails() {
+      toggleStatusDetails("gpsToggle", "gpsDetails");
+    }
+
+    function toggleHwDetails() {
+      const box = document.getElementById("hwDetailsBox");
+      const btn = document.getElementById("btnHwDetails");
+      if (!box || !btn) return;
+      const open = box.style.display === "none";
+      box.style.display = open ? "flex" : "none";
+      btn.setAttribute("aria-expanded", open ? "true" : "false");
+    }
+
+    function sendEsp32Quick(act) {
+      triggerHaptic(15);
+      fetch("http://192.168.4.1/cmd?act=" + encodeURIComponent(act)).catch(() => {});
+      announceStatus("Sent " + act + " command to ESP32");
+    }
+
+    function sendEsp32Turn(dir, deg) {
+      triggerHaptic(20);
+      fetch(`http://192.168.4.1/cmd?act=turn_deg&dir=${encodeURIComponent(dir)}&deg=${deg}`).catch(() => {});
+      announceStatus(`Turning ${dir} ${deg} degrees`);
+    }
+
+    function switchTab(tabName) {
+      state.activeTab = tabName;
+      document.querySelectorAll(".nav-btn").forEach(b => {
+        const isActive = b.dataset.tab === tabName;
+        b.classList.toggle("active", isActive);
+        if (isActive) {
+          b.setAttribute("aria-current", "page");
+        } else {
+          b.removeAttribute("aria-current");
+        }
+      });
+      document.querySelectorAll(".tab-pane").forEach(p => {
+        p.classList.toggle("active", p.id === "tab-" + tabName);
+      });
+      const titles = {
+        control: "Control",
+        map: "Field Map",
+        records: "Records",
+        validation: "Validation",
+        standards: "Standards"
+      };
+      const titleText = titles[tabName] || "RiceTrack";
+      document.getElementById("pageTitle").textContent = titleText;
+      document.title = `${titleText} | RiceTrack`;
+      const mobTitle = document.getElementById("mobilePageTitle");
+      if (mobTitle) mobTitle.textContent = "· " + titleText;
+
+      if (tabName === "map") {
+        refreshFieldMapData();
+      } else if (tabName === "records") {
+        loadRecords();
+      } else if (tabName === "validation") {
+        loadValidation();
+      } else if (tabName === "standards") {
+        drawHueBar();
+      }
+      announceStatus("Switched to " + titleText);
+    }
+
+    async function initApp() {
+      initUiPrefs();
+      setLiveOverlay(state.liveOverlay, false);   // sync the segmentation toggle
+
+      // Load initial standards
+      try {
+        const res = await fetch("/api/standards");
+        const std = await res.json();
+        applyStandardsToUI(std);
+      } catch (e) {}
+
+      // Keyboard shortcuts: stored bindings, the editor rows, and the tooltips
+      loadShortcuts();
+      renderShortcuts();
+      refreshShortcutHints();
+
+      // Automatic survey: default plan and its distance / time readout
+      setSurveySide("left");
+      refreshSurveyTotals();
+
+      // Start telemetry polling
+      setInterval(pollTelemetry, 500);
+      pollTelemetry();
+
+      window.addEventListener("resize", () => {
+        if (state.activeTab === "map") drawFieldMap();
+        if (state.activeTab === "standards") drawHueBar();
+      });
+
+      setupMapInteraction();
+      setupKeyboardShortcuts();
+    }
+
+    function motorSideLabel(side, telemetryOk, simulating) {
+      if (!side || !side.reported) {
+        return { text: "No feedback", color: "var(--muted)" };
+      }
+      if (!side.connected) {
+        return { text: "Disconnected", color: "var(--red-text)" };
+      }
+      if (!telemetryOk && !simulating) {
+        return { text: "Stale · no feedback", color: "var(--muted)" };
+      }
+      const dutyPct = Math.round(Math.abs(side.duty || 0) * 100);
+      const dir = (side.direction || "stop").toUpperCase();
+      if (side.enabled) {
+        return { text: `Connected · ${dir} ${dutyPct}%`, color: "var(--good)" };
+      }
+      return { text: "Connected · Idle", color: "var(--good)" };
+    }
+
+    function applyMotorLink(ml) {
+      const esp = document.getElementById("telEsp32Link");
+      const leftEl = document.getElementById("telLeftMotor");
+      const rightEl = document.getElementById("telRightMotor");
+      const chip = document.getElementById("motorLinkChip");
+      if (!esp || !leftEl || !rightEl || !chip) return;
+
+      const telemetryOk = !!ml.telemetry_ok;
+      const simulating = !!ml.simulating;
+      const hostAck = !!ml.host_ack;
+      let espText, espColor, chipText, chipCls;
+
+      if (simulating) {
+        espText = "Simulated (no ESP32)";
+        espColor = "var(--warn-text)";
+        chipText = "Motors: Simulated";
+        chipCls = "chip orange";
+      } else if (telemetryOk && hostAck) {
+        espText = "Connected · 2-way link";
+        espColor = "var(--good)";
+        chipText = "Motors: Online";
+        chipCls = "chip green";
+      } else if (telemetryOk) {
+        espText = "Connected · host not acknowledged";
+        espColor = "var(--warn-text)";
+        chipText = "Motors: 1-way";
+        chipCls = "chip orange";
+      } else if (ml.esp32_connected) {
+        espText = "Port open · waiting telemetry";
+        espColor = "var(--warn-text)";
+        chipText = "Motors: Handshake…";
+        chipCls = "chip orange";
+      } else {
+        espText = "Disconnected";
+        espColor = "var(--red-text)";
+        chipText = "Motors: Offline";
+        chipCls = "chip red";
+      }
+
+      esp.textContent = espText;
+      esp.style.color = espColor;
+      chip.textContent = chipText;
+      chip.className = chipCls;
+
+      const l = motorSideLabel(ml.left, telemetryOk, simulating);
+      const r = motorSideLabel(ml.right, telemetryOk, simulating);
+      leftEl.textContent = l.text;
+      leftEl.style.color = l.color;
+      rightEl.textContent = r.text;
+      rightEl.style.color = r.color;
+    }
+
+    function fmtDeg(v) {
+      return `${Number(v || 0).toFixed(1)}°`;
+    }
+
+    function applyAttitude(t) {
+      state.imuOk = !!t.imu_ok;
+      state.roll = state.imuOk ? Number(t.roll || 0) : 0;
+      state.pitch = state.imuOk ? Number(t.pitch || 0) : 0;
+      state.yaw = state.imuOk ? Number(t.yaw || 0) : 0;
+
+      // The top strip is owned by applyTopAlert(); this row only reports tilt.
+      const limit = state.standards.tilt || 15;
+      const tilt = Math.max(Math.abs(state.roll), Math.abs(state.pitch));
+      const tiltState = document.getElementById("tiltState");
+
+      if (tiltState) {
+        if (!state.imuOk) {
+          tiltState.textContent = "No IMU detected";
+          tiltState.classList.remove("ok");
+        } else if (tilt > limit) {
+          tiltState.textContent = "Tilted";
+          tiltState.classList.remove("ok");
+        } else {
+          tiltState.textContent = "Straight";
+          tiltState.classList.add("ok");
+        }
+      }
+
+      setVal("rollVal", state.imuOk ? fmtDeg(state.roll) : "—");
+      setVal("pitchVal", state.imuOk ? fmtDeg(state.pitch) : "—");
+      setVal("yawVal", state.imuOk ? fmtDeg(state.yaw) : "—");
+    }
+
+    // Collapsed row shows the fix state; expanding it shows the NEO-6M's own
+    // latitude, longitude and satellite count.
+    function applyGps(t) {
+      const chip = document.getElementById("gpsTopChip");
+      const label = document.getElementById("gpsStateLabel");
+      state.gpsFix = t.gps_state === "fix";
+      const sats = Number(t.sats || 0);
+      const lat = Number(t.lat || 0);
+      const lon = Number(t.lon || 0);
+
+      if (label) {
+        let text, kind;
+        if (state.gpsFix) {
+          text = `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+          kind = "ok";
+        } else if (t.gps_state === "searching") {
+          text = `Acquiring fix · ${sats} sats`;
+          kind = "warn";
+        } else {
+          text = "No GPS detected";
+          kind = "";
+        }
+        label.textContent = text;
+        label.classList.toggle("ok", kind === "ok");
+        label.classList.toggle("warn", kind === "warn");
+      }
+
+      setVal("gpsLatVal", state.gpsFix ? `${lat.toFixed(5)}°` : "—");
+      setVal("gpsLonVal", state.gpsFix ? `${lon.toFixed(5)}°` : "—");
+      setVal("gpsSatsVal", t.gps_state === "none" ? "—" : String(sats));
+
+      if (chip) chip.style.display = "none";
+    }
+
+    // "Raspberry Pi, IMU and GPS not found."
+    function missingModulesSentence(missing) {
+      const names = missing.map(m => m.label || m.key);
+      if (!names.length) return "";
+      const list = names.length === 1
+        ? names[0]
+        : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+      return `${list} not found.`;
+    }
+
+    // The strip reports the two modules that carry the whole rover: the
+    // Raspberry Pi and the ESP32. Camera, IMU, GPS and tilt each have their
+    // own row further down the Control tab, so they are not repeated here.
+    const STRIP_MODULES = ["raspberry_pi", "esp32"];
+
+    function renderTopAlert(message) {
+      const strip = document.getElementById("topAlertStrip");
+      const stripText = document.getElementById("topAlertText");
+      const stripIcon = document.getElementById("topAlertIcon");
+      if (!strip || !stripText) return;
+
+      if (message) {
+        strip.className = "top-alert-strip show";
+        stripText.textContent = message;
+        if (stripIcon) {
+          stripIcon.innerHTML = '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>';
+        }
+      } else {
+        strip.className = "top-alert-strip";
+        stripText.textContent = "";
+      }
+
+      if (message !== state.lastTopAlert) {
+        state.lastTopAlert = message;
+        if (message) announceStatus(message);
+      }
+    }
+
+    function applyTopAlert(t) {
+      const modules = Array.isArray(t.modules) ? t.modules : [];
+      const watched = STRIP_MODULES
+        .map(key => modules.find(m => m.key === key))
+        .filter(Boolean);
+      const missing = watched.filter(m => !m.present);
+      state.modulesMissing = missing.map(m => m.key);
+
+      const esp32 = modules.find(m => m.key === "esp32");
+      const sessMode = document.getElementById("sessionModeLbl");
+      if (sessMode) {
+        sessMode.textContent = (esp32 && esp32.present) ? "ESP32 connected" : "Offline mode";
+      }
+
+      renderTopAlert(missingModulesSentence(missing));
+    }
+
+    // The browser could not reach the server at all: the Pi is off, asleep or
+    // off the network. Nothing else on the page can be trusted either, so the
+    // strip says so rather than freezing on the last good reading.
+    function applyServerUnreachable() {
+      state.modulesMissing = ["raspberry_pi", "esp32"];
+      const sessMode = document.getElementById("sessionModeLbl");
+      if (sessMode) sessMode.textContent = "Offline mode";
+      renderTopAlert("Raspberry Pi not found. No response from the rover.");
+    }
+
+    async function pollTelemetry() {
+      let t;
+      try {
+        const res = await fetch("/api/telemetry");
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        t = await res.json();
+        state.serverReachable = true;
+      } catch (err) {
+        state.serverReachable = false;
+        applyServerUnreachable();
+        return;
+      }
+
+      const wasConnected = state.camConnected;
+      state.camConnected = !!t.camera_connected;
+      state.autoActive = t.auto_active;
+      state.autoIntervalS = t.auto_interval_s || 5;
+
+      if (wasConnected && !state.camConnected && state.liveActive) {
+        state.liveActive = false;
+        setCaptureNote("Camera disconnected. Live view stopped.");
+      }
+
+      applyAttitude(t);
+      applyGps(t);
+      applyMotorLink(t.motor_link || {});
+      applyTopAlert(t);
+
+      // Keep the camera-source dropdown on whichever device the server opened.
+      const camSel = document.getElementById("camSelector");
+      if (camSel && t.camera_index !== undefined && t.camera_index !== null
+          && camSel !== document.activeElement && String(t.camera_index) !== camSel.value) {
+        camSel.value = String(t.camera_index);
+      }
+
+      refreshSourceChip();
+      renderViewport();
+      updateCaptureEnabled();
+      refreshCaptureNote();
+
+      if (t.survey_cal) state.surveyCal = t.survey_cal;
+      if (t.latest_path_text) setVal("telAutoPath", t.latest_path_text);
+
+      applySurveyStatus(t.survey || {});
+
+      // Scene alert from the live camera; a loaded photo keeps its own result.
+      if (!state.image) applySceneAlert(t.scene_alert || null);
+    }
+
+    // Only people (red) and objects (orange) are shown; plants-only or nothing hides the strip.
+    function applySceneAlert(sa) {
+      const el = document.getElementById("sceneBanner");
+      const txt = document.getElementById("sceneBannerText");
+      if (!el) return;
+      if (!sa || (sa.level !== "red" && sa.level !== "orange")) {
+        el.className = "status-banner";
+        return;
+      }
+      el.className = "status-banner show " + sa.level;
+      txt.textContent = sa.message;
+    }
+
+    function highlightPad(cmd) {
+      ["forward", "backward", "left", "right", "stop"].forEach(k => {
+        const el = document.getElementById("pad-" + k);
+        if (el) el.classList.toggle("active", k === cmd);
+      });
+    }
+
+    let activeDriveCmd = null;
+
+    async function sendDrive(cmd) {
+      if (cmd === "stop") {
+        releaseDrive(true);
+        return;
+      }
+      if (cmd === activeDriveCmd) return;
+      activeDriveCmd = cmd;
+      highlightPad(cmd);
+
+      fetch("/api/drive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ command: cmd })
+      }).catch(() => {});
+    }
+
+    async function releaseDrive(forceStop = false) {
+      if (!activeDriveCmd && !forceStop) return;
+      activeDriveCmd = null;
+      if (!state.autoActive) {
+        highlightPad(null);
+        fetch("/api/drive", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ command: "stop" })
+        }).catch(() => {});
+      }
+    }
+
+    // =========================================================================
+    // AUTOMATIC CROP SURVEY
+    //
+    // The operator sets how many captures to take, how far apart, and which
+    // side the crop rows are on. The server drives the sequence; this code
+    // shows the plan before it starts and the live phase while it runs.
+    // =========================================================================
+    let surveySide = "left";
+
+    function surveyCal() {
+      return state.surveyCal || {
+        sec_per_meter: 3.0, sec_per_90deg: 2.0, capture_dwell_s: 3.0,
+        max_captures: 30, max_distance_m: 50,
+      };
+    }
+
+    function fmtMeters(v) {
+      const n = Number(v) || 0;
+      return Number.isInteger(n) ? String(n) : n.toFixed(1);
+    }
+
+    function fmtDuration(totalSeconds) {
+      const s = Math.max(0, Math.round(Number(totalSeconds) || 0));
+      if (s < 60) return `${s}s`;
+      const m = Math.floor(s / 60);
+      const rem = s % 60;
+      return rem ? `${m} min ${rem}s` : `${m} min`;
+    }
+
+    // Mirrors WebHardwareHub.survey_estimate() so the readout updates as the
+    // operator types instead of waiting for a round trip.
+    function computeSurveyEstimate(captures, distance) {
+      const cal = surveyCal();
+      const forward = captures * distance;
+      const driveS = forward * cal.sec_per_meter;
+      const turnS = (2 * captures + 2) * cal.sec_per_90deg;
+      const captureS = captures * cal.capture_dwell_s;
+      return { forward, totalDistance: forward * 2, totalS: driveS * 2 + turnS + captureS };
+    }
+
+    function readSurveyInputs() {
+      const cal = surveyCal();
+      const rawCap = parseInt(document.getElementById("surveyCaptures")?.value, 10);
+      const rawDist = parseFloat(document.getElementById("surveyDistance")?.value);
+      return {
+        rawCap, rawDist,
+        captures: Math.max(1, Math.min(cal.max_captures || 30, Number.isFinite(rawCap) ? rawCap : 1)),
+        distance: Math.max(0.5, Math.min(cal.max_distance_m || 50, Number.isFinite(rawDist) ? rawDist : 0.5)),
+      };
+    }
+
+    function refreshSurveyTotals() {
+      const { captures, distance } = readSurveyInputs();
+      const est = computeSurveyEstimate(captures, distance);
+      const main = document.getElementById("surveyTotals");
+      const sub = document.getElementById("surveyTotalsSub");
+      if (main) {
+        main.textContent = `${captures} capture${captures === 1 ? "" : "s"} × `
+          + `${fmtMeters(distance)} m = ${fmtMeters(est.forward)} m total`;
+      }
+      if (sub) {
+        sub.textContent = `about ${fmtDuration(est.totalS)} including turns, captures and the `
+          + `${fmtMeters(est.forward)} m drive back to the start`;
+      }
+      renderSurveySteps(state.lastSurvey);
+    }
+
+    // The run is a fixed cycle, so the current and next step follow from the
+    // phase and capture index the server reports.
+    function surveyStepPlan(s) {
+      const total = Number(s.captures_total || 0);
+      const index = Number(s.capture_index || 0);
+      const side = s.side === "right" ? "right" : "left";
+      const back = side === "right" ? "left" : "right";
+      const dist = fmtMeters(s.distance_m);
+
+      const text = {
+        driving: `Driving ${dist} m to sampling point ${index} of ${total}`,
+        turning_to_crop: `Turning 90° ${side} to face the crop`,
+        capturing: `Capturing and evaluating sample ${index} of ${total}`,
+        turning_back: `Turning 90° ${back} back onto the row`,
+        turning_around: "Turning 180° to head back to the start",
+        returning: `Driving ${fmtMeters(s.total_distance_m)} m back to the start`,
+      };
+      const follows = {
+        driving: "turning_to_crop",
+        turning_to_crop: "capturing",
+        capturing: "turning_back",
+        turning_back: index >= total ? "turning_around" : "driving",
+        turning_around: "returning",
+        returning: "done",
+      };
+
+      const now = text[s.phase];
+      if (!now) return null;
+
+      const nextPhase = follows[s.phase];
+      let next;
+      if (nextPhase === "done") {
+        next = "Finish — survey complete";
+      } else if (nextPhase === "driving") {
+        next = `Driving ${dist} m to sampling point ${index + 1} of ${total}`;
+      } else {
+        next = text[nextPhase];
+      }
+      return { now, next };
+    }
+
+    function renderSurveySteps(s) {
+      const nowEl = document.getElementById("surveyStepNow");
+      const nextEl = document.getElementById("surveyStepNext");
+      if (!nowEl || !nextEl) return;
+
+      const plan = s && s.active ? surveyStepPlan(s) : null;
+      if (plan) {
+        nowEl.textContent = plan.now;
+        nextEl.textContent = plan.next;
+        return;
+      }
+
+      // Standing still: show how the configured plan would begin.
+      const { captures, distance } = readSurveyInputs();
+      if (s && s.phase === "completed") nowEl.textContent = "Survey complete";
+      else if (s && s.phase === "aborted") nowEl.textContent = "Survey stopped";
+      else nowEl.textContent = "Not started";
+      nextEl.textContent = `Driving ${fmtMeters(distance)} m to sampling point 1 of ${captures}`;
+    }
+
+    // Standards tab changed the speed calibration: refresh the readout now
+    // rather than waiting for the next telemetry poll to carry it back.
+    function applySecPerMeter(value) {
+      state.surveyCal = Object.assign({}, surveyCal(), {
+        sec_per_meter: Number(value) || 3.0,
+      });
+      refreshSurveyTotals();
+    }
+
+    function onSurveyActionClick() {
+      if (state.surveyActive) abortSurvey();
+      else startSurvey();
+    }
+
+    function setSurveySide(side) {
+      surveySide = side === "right" ? "right" : "left";
+      [["left", "surveySideLeft"], ["right", "surveySideRight"]].forEach(([key, id]) => {
+        const btn = document.getElementById(id);
+        if (!btn) return;
+        const on = key === surveySide;
+        btn.classList.toggle("active", on);
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+
+    function showSurveyError(msg) {
+      const box = document.getElementById("surveyError");
+      if (!box) return;
+      box.textContent = msg || "";
+      box.style.display = msg ? "block" : "none";
+    }
+
+    async function startSurvey() {
+      const cal = surveyCal();
+      const maxCap = cal.max_captures || 30;
+      const maxDist = cal.max_distance_m || 50;
+      const { rawCap, rawDist } = readSurveyInputs();
+
+      if (!Number.isFinite(rawCap) || rawCap < 1 || rawCap > maxCap) {
+        showSurveyError(`Number of captures must be a whole number between 1 and ${maxCap}.`);
+        return;
+      }
+      if (!Number.isFinite(rawDist) || rawDist < 0.5 || rawDist > maxDist) {
+        showSurveyError(`Distance between captures must be between 0.5 and ${maxDist} m.`);
+        return;
+      }
+      showSurveyError("");
+
+      try {
+        const res = await fetch("/api/auto_survey/start", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ captures: rawCap, distance_m: rawDist, side: surveySide })
+        });
+        const data = await res.json();
+        if (!data.ok) showSurveyError(data.error || "Could not start the survey.");
+      } catch (err) {
+        showSurveyError("Could not reach the rover to start the survey.");
+      }
+      pollTelemetry();
+    }
+
+    // Abort: the server cuts the motors before it answers, so one call is
+    // enough to stop all movement.
+    async function abortSurvey() {
+      try {
+        await fetch("/api/auto_survey/stop", { method: "POST" });
+        announceStatus("Survey aborted. All movement stopped.");
+      } catch (err) {
+        showSurveyError("Could not reach the rover to abort the survey.");
+      }
+      pollTelemetry();
+    }
+
+    const SURVEY_PHASE_TEXT = {
+      driving: "Driving to the next sampling point",
+      turning_to_crop: "Turning to face the crop",
+      capturing: "Capturing and evaluating",
+      turning_back: "Turning back onto the row",
+      turning_around: "Turning around",
+      returning: "Returning to the start",
+    };
+
+    // Lights the drive pad arrow matching whatever the rover is doing, so the
+    // operator can see the sequence on the same control they use by hand.
+    function surveyPadHint(phase, side) {
+      const crop = side === "right" ? "right" : "left";
+      const away = crop === "right" ? "left" : "right";
+      if (phase === "driving" || phase === "returning") return "forward";
+      if (phase === "turning_to_crop" || phase === "turning_around") return crop;
+      if (phase === "turning_back") return away;
+      return "stop";
+    }
+
+    function applySurveyStatus(s) {
+      const box = document.getElementById("surveyLiveBox");
+      const chip = document.getElementById("surveyStatusChip");
+      const actionBtn = document.getElementById("surveyActionBtn");
+      const phaseTxt = document.getElementById("surveyPhaseText");
+      const tag = document.getElementById("surveyCaptureTag");
+      const fill = document.getElementById("surveyProgressFill");
+      const timer = document.getElementById("surveyTimerText");
+      const distTxt = document.getElementById("surveyDistText");
+      const banner = document.getElementById("statusBanner");
+      const bannerText = document.getElementById("statusBannerText");
+      if (!box || !chip) return;
+
+      const active = !!s.active;
+      const wasActive = state.surveyActive;
+      state.surveyActive = active;
+      state.lastSurvey = s;
+
+      // The plan is locked while the rover is executing it.
+      ["surveyCaptures", "surveyDistance", "surveySideLeft", "surveySideRight"].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.disabled = active;
+      });
+      // One button: Start while idle, Abort while the rover is moving.
+      if (actionBtn) {
+        actionBtn.textContent = active ? "Abort survey" : "Start survey";
+        actionBtn.className = active ? "btn danger wide" : "btn primary wide";
+        actionBtn.title = active
+          ? "Stop all movement and end the survey"
+          : "Begin the survey with the settings above";
+      }
+      renderSurveySteps(s);
+
+      const detail = s.phase_detail || SURVEY_PHASE_TEXT[s.phase] || "";
+      const done = Number(s.captures_done || 0);
+      const pct = Math.round((Number(s.progress) || 0) * 100);
+
+      if (active) {
+        box.style.display = "flex";
+        chip.textContent = `Capture ${s.capture_index || 1} of ${s.captures_total || 0}`;
+        chip.className = "chip green";
+        if (phaseTxt) phaseTxt.textContent = detail;
+        if (tag) tag.textContent = `${done} saved`;
+        if (fill) fill.style.width = pct + "%";
+        if (timer) {
+          timer.textContent = `${Math.round(s.elapsed_s || 0)}s of about `
+            + `${Math.round(s.est_total_s || 0)}s`;
+        }
+        if (distTxt) {
+          distTxt.textContent = `${fmtMeters(s.distance_done_m)} m of `
+            + `${fmtMeters(s.total_distance_m)} m`;
+        }
+        highlightPad(surveyPadHint(s.phase, s.side));
+        if (banner && bannerText) {
+          banner.className = "status-banner show blue";
+          bannerText.textContent = `${detail} · press Space or Stop to take manual control.`;
+        }
+        return;
+      }
+
+      if (wasActive) highlightPad(null);
+      if (banner) banner.className = "status-banner";
+
+      if (s.phase === "completed" || s.phase === "aborted") {
+        const ok = s.phase === "completed";
+        box.style.display = "flex";
+        chip.textContent = ok ? "Completed" : "Stopped";
+        chip.className = ok ? "chip green" : "chip red";
+        if (phaseTxt) phaseTxt.textContent = detail;
+        if (tag) tag.textContent = `${done} saved`;
+        if (fill) fill.style.width = (ok ? 100 : pct) + "%";
+        if (timer) timer.textContent = `${Math.round(s.elapsed_s || 0)}s total`;
+        if (distTxt) distTxt.textContent = `${fmtMeters(s.distance_done_m)} m driven`;
+      } else {
+        box.style.display = "none";
+        chip.textContent = "Standby";
+        chip.className = "chip gray";
+      }
+    }
+
+    async function changeCamera(index) {
+      await fetch("/api/camera/select", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ index: parseInt(index, 10) })
+      });
+    }
+
+    function onUploadBtnClick() {
+      if (state.busy) return;
+      if (state.image) cancelImage();
+      else document.getElementById("photoInput").click();
+    }
+
+    function onViewportClick() {
+      if (state.busy) return;
+      if (state.liveActive) return;
+      if (!state.image) {
+        document.getElementById("photoInput").click();
+        return;
+      }
+      if (!state.image.segmentedUrl) return;
+      state.showingSegmented = !state.showingSegmented;
+      renderViewport();
+    }
+
+    function onCaptureBtnClick() {
+      const btn = document.getElementById("captureBtn");
+      if (btn.disabled || state.busy) return;
+      if (state.image) {
+        if (!state.saved) evaluateImage();
+        return;
+      }
+      capturePhoto();
+    }
+
+    function uploadPhotoFile(input) {
+      const file = input.files && input.files[0];
+      input.value = "";
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        showLoadedImage({ kind: "upload", file, originalUrl: reader.result }, "Uploaded photo", "blue",
+          "Photo loaded. Press Evaluate to analyze and save it.");
+      };
+      reader.onerror = () => setVal("telSummary", "Could not read that file.", "var(--red-text)");
+      reader.readAsDataURL(file);
+    }
+
+    async function capturePhoto() {
+      if (!state.camConnected) {
+        setCaptureNote("Camera offline. Check the Pi or upload a photo.");
+        return;
+      }
+      state.busy = true;
+      state.liveActive = false;
+      renderViewport();
+      updateCaptureEnabled();
+      setChip("statusChip", "Capturing…", "gray");
+      setVal("telSummary", "Taking a photo with the camera…");
+      setCaptureNote("Capturing…");
+      try {
+        const res = await fetch("/api/capture_still", { method: "POST" });
+        const data = await res.json();
+        state.busy = false;
+        if (!data.ok) {
+          setChip("statusChip", "Capture failed", "red");
+          setVal("telSummary", data.error || "Capture failed.");
+          refreshCaptureNote();
+          updateCaptureEnabled();
+          return;
+        }
+        showLoadedImage({ kind: "capture", originalUrl: data.image }, "Pi camera", "green",
+          "Photo captured. Press Evaluate to analyze and save it.");
+        triggerHaptic(20);
+      } catch (e) {
+        state.busy = false;
+        setChip("statusChip", "Capture failed", "red");
+        setVal("telSummary", "Could not reach the rover.");
+        refreshCaptureNote();
+        updateCaptureEnabled();
+      }
+    }
+
+    function showLoadedImage(image, source, kind, message) {
+      state.liveActive = false;
+      state.image = image;
+      state.showingSegmented = false;
+      state.saved = false;
+      state.savedNote = "";
+      setChip("sourceChip", source, kind);
+      setChip("statusChip", "Ready", "gray");
+      setChip("captureIdChip", "Not saved", "gray");
+      setVal("telCamera", "Loaded", "var(--good)");
+      setVal("telSummary", message);
+      setImageMode(true);
+      applySceneAlert(null);
+      renderViewport();
+      updateCaptureEnabled();
+      refreshCaptureNote();
+    }
+
+    function cancelImage() {
+      state.image = null;
+      state.showingSegmented = false;
+      state.saved = false;
+      state.savedNote = "";
+      setChip("statusChip", "No image", "gray");
+      setChip("captureIdChip", "Not saved", "gray");
+      setVal("telCamera", "No image");
+      setVal("telSummary", "");
+      setImageMode(false);
+      refreshSourceChip();
+      renderViewport();
+      updateCaptureEnabled();
+      refreshCaptureNote();
+    }
+
+    async function evaluateImage() {
+      if (!state.image) return;
+      state.busy = true;
+      updateCaptureEnabled();
+      setChip("statusChip", "Evaluating…", "gray");
+      setVal("telSummary", "Segmenting and evaluating leaf color…");
+      setCaptureNote("Evaluating…");
+
+      let data;
+      try {
+        let res;
+        if (state.image.kind === "upload") {
+          const form = new FormData();
+          form.append("file", state.image.file);
+          res = await fetch("/api/evaluate_upload", { method: "POST", body: form });
+        } else {
+          res = await fetch("/api/evaluate_pending", { method: "POST" });
+        }
+        data = await res.json();
+      } catch (e) {
+        data = { error: "Could not reach the rover. Record was not saved." };
+      }
+      state.busy = false;
+      handleEvaluatedResult(data);
+    }
+
+    function handleEvaluatedResult(data) {
+      if (data.scene_alert) applySceneAlert(data.scene_alert);
+
+      if (data.error) {
+        const noVeg = /vegetation/i.test(data.error);
+        setChip("statusChip", noVeg ? "No vegetation" : "Evaluation error", noVeg ? "orange" : "red");
+        setVal("telSummary", data.error);
+        setCaptureNote(noVeg ? "Evaluation failed. Use a clearer rice-canopy photo." : "Evaluation failed.");
+        updateCaptureEnabled();
+        return;
+      }
+
+      state.image.segmentedUrl = data.segmented_image;
+      state.showingSegmented = true;
+      state.saved = true;
+      renderViewport();
+
+      const healthy = data.status === "Healthy";
+      setChip("statusChip", data.status, healthy ? "green" : "red");
+      setChip("captureIdChip", data.record_id, "green");
+      setVal("telCamera", "Saved", "var(--good)");
+      setVal("telSummary", data.summary);
+      state.savedNote = data.gps
+        ? "Report saved with GPS location. View results in the Records tab."
+        : "Report saved without GPS location. View results in the Records tab.";
+      setCaptureNote(state.savedNote);
+      updateCaptureEnabled();
+      triggerHaptic(30);
+      announceStatus(`Saved as ${data.record_id}. Status: ${data.status}`);
+    }
+
+    /* FIELD MAP */
+    async function refreshFieldMapData() {
+      try {
+        const res = await fetch("/api/auto_path");
+        const data = await res.json();
+        state.autoPath = data.path || [];
+        document.getElementById("mapPathChip").textContent = `Auto path: ${state.autoPath.length} cycles`;
+      } catch (e) {}
+      drawFieldMap();
+    }
+
+    function drawFieldMap() {
+      const canvas = document.getElementById("fieldMapCanvas");
+      if (!canvas) return;
+      const rect = canvas.parentElement.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      canvas.width = rect.width * dpr;
+      canvas.height = rect.height * dpr;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      const w = rect.width;
+      const h = rect.height;
+
+      ctx.fillStyle = "#0e1511";
+      ctx.fillRect(0, 0, w, h);
+
+      const plots = [
+        { name: "PLOT A-01 · NSIC Rc 222", x: 0.025 * w, y: 0.06 * h, pw: 0.220 * w, ph: 0.58 * h, bad: false },
+        { name: "PLOT A-02 · NSIC Rc 222", x: 0.265 * w, y: 0.06 * h, pw: 0.220 * w, ph: 0.58 * h, bad: false },
+        { name: "PLOT A-03 · NSIC Rc 222", x: 0.515 * w, y: 0.06 * h, pw: 0.220 * w, ph: 0.58 * h, bad: true },
+        { name: "PLOT A-04 · NSIC Rc 222", x: 0.755 * w, y: 0.06 * h, pw: 0.220 * w, ph: 0.58 * h, bad: true }
+      ];
+
+      plots.forEach(pl => {
+        ctx.fillStyle = pl.bad ? "#1c2414" : "#13261a";
+        ctx.strokeStyle = pl.bad ? "#6e521b" : "#245233";
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.roundRect(pl.x, pl.y, pl.pw, pl.ph, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // Crop rows
+        ctx.strokeStyle = pl.bad ? "#33381d" : "#243b2a";
+        ctx.lineWidth = 1;
+        for (let r = 1; r < 6; r++) {
+          const rx = pl.x + pl.pw * (r / 6.0);
+          ctx.beginPath();
+          ctx.moveTo(rx, pl.y + 30);
+          ctx.lineTo(rx, pl.y + pl.ph - 8);
+          ctx.stroke();
+        }
+
+        // Rc222 placard
+        const sw = 38, sh = 16;
+        const sx = pl.x + pl.pw / 2 - sw / 2;
+        const sy = pl.y + pl.ph * 0.52;
+        ctx.fillStyle = "#e8f0ec";
+        ctx.beginPath();
+        ctx.roundRect(sx, sy, sw, sh, 3);
+        ctx.fill();
+        ctx.fillStyle = "#111814";
+        ctx.font = "bold 9px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Rc222", sx + sw / 2, sy + 11);
+
+        ctx.fillStyle = pl.bad ? "#e3b341" : "#3fb950";
+        ctx.font = "bold 11px Inter, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(pl.name, pl.x + 10, pl.y + 20);
+      });
+
+      // Rat barrier fence
+      const by = 0.675 * h;
+      ctx.strokeStyle = "#9fb1a6";
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(0.025 * w, by);
+      ctx.lineTo(0.975 * w, by);
+      ctx.stroke();
+
+      for (let i = 0; i < 15; i++) {
+        const bx = w * (0.03 + i * (0.94 / 14.0));
+        ctx.beginPath();
+        ctx.moveTo(bx, by - 6);
+        ctx.lineTo(bx, by + 5);
+        ctx.stroke();
+      }
+      ctx.fillStyle = "#8fa196";
+      ctx.font = "bold 10px Inter, sans-serif";
+      ctx.fillText("PERIMETER FENCE", 0.03 * w, by - 8);
+
+      // Capture corridor
+      const dx = 0.025 * w, dy = 0.71 * h, dw = 0.95 * w, dh = 0.22 * h;
+      ctx.fillStyle = "#152019";
+      ctx.strokeStyle = "#26382d";
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.roundRect(dx, dy, dw, dh, 10);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#388bfd";
+      ctx.font = "bold 10px Inter, sans-serif";
+      ctx.fillText("CAPTURE CORRIDOR", dx + 12, dy + 18);
+
+      // Dashed travel line
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = "#385444";
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(w * 0.05, h * 0.79);
+      ctx.lineTo(w * 0.95, h * 0.79);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Auto Train GPS Path
+      if (state.autoPath.length > 0) {
+        const n = state.autoPath.length;
+        const pts = state.autoPath.map((wp, idx) => {
+          const frac = n > 1 ? idx / (n - 1) : 0.5;
+          return { x: w * (0.08 + 0.84 * frac), y: h * 0.865, wp };
+        });
+        if (pts.length >= 2) {
+          ctx.strokeStyle = "#388bfd";
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          pts.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
+          ctx.stroke();
+        }
+        pts.forEach((p, idx) => {
+          const isLast = idx === pts.length - 1;
+          ctx.fillStyle = isLast ? "#79c0ff" : "#388bfd";
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, isLast ? 5.5 : 3.8, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        const last = state.autoPath[state.autoPath.length - 1];
+        ctx.fillStyle = "#79c0ff";
+        ctx.textAlign = "right";
+        ctx.fillText(
+          `AUTO TRAIN GPS PATH · ${n} cycles · Latest: ${last.gps || ""} (${(last.direction || "").toUpperCase()})`,
+          dx + dw - 14,
+          dy + 18
+        );
+        ctx.textAlign = "left";
+      }
+
+      // Pins
+      MAP_PINS.forEach(pin => {
+        const cx = pin.x * w, cy = pin.y * h;
+        const col = pin.bad ? "#f85149" : "#3fb950";
+
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = pin.bad ? "rgba(248,81,73,0.45)" : "rgba(63,185,80,0.45)";
+        ctx.beginPath();
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx - 22, 0.52 * h);
+        ctx.moveTo(cx, cy);
+        ctx.lineTo(cx + 22, 0.52 * h);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        ctx.fillStyle = pin.bad ? "rgba(248,81,73,0.22)" : "rgba(63,185,80,0.22)";
+        ctx.beginPath();
+        ctx.arc(cx, cy, pin.r + 5, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = col;
+        ctx.strokeStyle = "#0e1511";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, pin.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+
+      // Selected pin popup
+      const sel = MAP_PINS.find(p => p.id === state.selectedMapPin);
+      if (sel) {
+        const pw = 240, ph = 66;
+        const cx = sel.x * w, cy = sel.y * h;
+        const px = Math.min(Math.max(cx - pw * 0.6, 8), w - pw - 8);
+        const py = Math.max(8, cy - sel.r - 12 - ph);
+        sel._popup = { x: px, y: py, w: pw, h: ph };
+
+        ctx.fillStyle = "#131916";
+        ctx.strokeStyle = "#2d4236";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.roundRect(px, py, pw, ph, 11);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#f3f6f4";
+        ctx.font = "bold 11px Inter, sans-serif";
+        ctx.fillText(`${sel.id} · ${sel.when}`, px + 12, py + 20);
+
+        ctx.fillStyle = "#8fa196";
+        ctx.font = "10px Inter, sans-serif";
+        ctx.fillText(sel.detail, px + 12, py + 36);
+
+        ctx.fillStyle = sel.bad ? "#f85149" : "#3fb950";
+        ctx.font = "bold 10px Inter, sans-serif";
+        ctx.fillText(`${sel.bad ? "Needs inspection" : "Healthy"} · open record`, px + 12, py + 52);
+      }
+    }
+
+    function setupMapInteraction() {
+      const canvas = document.getElementById("fieldMapCanvas");
+      canvas.addEventListener("click", e => {
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+
+        const sel = MAP_PINS.find(p => p.id === state.selectedMapPin);
+        if (sel && sel._popup) {
+          const b = sel._popup;
+          if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+            switchTab("records");
+            setTimeout(() => expandRecordById(sel.id), 150);
+            return;
+          }
+        }
+
+        for (const pin of MAP_PINS) {
+          const cx = pin.x * rect.width;
+          const cy = pin.y * rect.height;
+          if (Math.hypot(mx - cx, my - cy) <= pin.r + 8) {
+            state.selectedMapPin = pin.id;
+            drawFieldMap();
+            return;
+          }
+        }
+      });
+    }
+
+    /* RECORDS */
+    async function loadRecords() {
+      const month = document.getElementById("recMonthFilter").value;
+      const plot = document.getElementById("recPlotFilter").value;
+      const variant = document.getElementById("recVariantFilter").value;
+      const status = document.getElementById("recStatusFilter").value;
+
+      const qs = new URLSearchParams({ month, plot, variant, status });
+      const res = await fetch("/api/records?" + qs.toString());
+      const data = await res.json();
+
+      populateFilter("recMonthFilter", data.filters.months, "All Months");
+      populateFilter("recPlotFilter", data.filters.plots, "All Plots");
+      populateFilter("recVariantFilter", data.filters.variants, "All Variants");
+      populateFilter("recStatusFilter", data.filters.statuses, "All Statuses");
+
+      const container = document.getElementById("recordsList");
+      container.innerHTML = "";
+      if (!data.records.length) {
+        container.innerHTML = `<div style="text-align:center; padding:28px; color:var(--muted);">No records match the current filters.</div>`;
+        return;
+      }
+
+      data.records.forEach(r => {
+        const item = document.createElement("div");
+        item.className = "rec-item";
+        item.dataset.id = r.id;
+        const isHealthy = r.status === "Healthy";
+        const chipClass = isHealthy ? "green" : "red";
+        const chipText = isHealthy ? "Healthy" : "Inspect";
+        const labStr = r.lab_l != null ? `${r.lab_l.toFixed(1)} / ${r.lab_a.toFixed(1)} / ${r.lab_b.toFixed(1)}` : "--";
+
+        item.innerHTML = `
+          <div class="rec-summary" onclick="this.parentElement.classList.toggle('expanded')">
+            <div style="font-weight:700;">${r.id}</div>
+            <div style="color:var(--muted);">${r.captured_short}</div>
+            <div>${r.plot}</div>
+            <div>${r.avg_height.toFixed(1)} cm</div>
+            <div style="font-weight:700;">${Math.round(r.avg_hue)}</div>
+            <div><span class="chip ${chipClass}">${chipText}</span></div>
+          </div>
+          <div class="rec-detail">
+            <img class="rec-thumb" src="/api/records/${encodeURIComponent(r.id)}/image" alt="${r.id}" onerror="this.style.display='none'" />
+            <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
+              <div class="kv-row"><span class="kv-label">Captured</span><span class="kv-val">${r.captured_full}</span></div>
+              <div class="kv-row"><span class="kv-label">Plot</span><span class="kv-val">${r.plot}</span></div>
+              <div class="kv-row"><span class="kv-label">Variant</span><span class="kv-val">${r.variant}</span></div>
+              <div class="kv-row"><span class="kv-label">GPS</span><span class="kv-val" style="color:var(--good);">${r.gps || "No fix"}</span></div>
+            </div>
+            <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
+              <div class="kv-row"><span class="kv-label">Median hue</span><span class="kv-val">${r.avg_hue.toFixed(1)} · ${r.leaf_report}</span></div>
+              <div class="kv-row"><span class="kv-label">CIELAB (L*/a*/b*)</span><span class="kv-val">${labStr}</span></div>
+              <div class="kv-row"><span class="kv-label">Avg height</span><span class="kv-val">${r.avg_height.toFixed(1)} cm · ${r.height_report}</span></div>
+              <div class="kv-row"><span class="kv-label">Status</span><span class="kv-val" style="color:${isHealthy ? 'var(--good)' : 'var(--red-text)'};">${r.status}</span></div>
+            </div>
+          </div>
+        `;
+        container.appendChild(item);
+      });
+    }
+
+    function populateFilter(selectId, items, allLabel) {
+      const sel = document.getElementById(selectId);
+      const current = sel.value || "All";
+      sel.innerHTML = `<option value="All">${allLabel}</option>`;
+      (items || []).forEach(v => {
+        const opt = document.createElement("option");
+        opt.value = v;
+        opt.textContent = v;
+        if (v === current) opt.selected = true;
+        sel.appendChild(opt);
+      });
+    }
+
+    function expandRecordById(recId) {
+      document.querySelectorAll(".rec-item").forEach(el => {
+        if (el.dataset.id === recId) {
+          el.classList.add("expanded");
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      });
+    }
+
+    /* VALIDATION */
+    async function loadValidation() {
+      const res = await fetch("/api/validation");
+      const data = await res.json();
+      const m = data.metrics;
+
+      const chip = document.getElementById("valSummaryChip");
+      chip.textContent = `${m.n} paired samples`;
+      chip.className = "chip " + (m.n > 0 ? "green" : "gray");
+
+      document.getElementById("valHeightMae").textContent = m.height_mae != null ? `${m.height_mae.toFixed(2)} cm` : "--";
+      document.getElementById("valHeightRmse").textContent = m.height_rmse != null ? `${m.height_rmse.toFixed(2)} cm` : "--";
+      document.getElementById("valHueMae").textContent = m.hue_mae != null ? `${m.hue_mae.toFixed(2)}` : "--";
+      document.getElementById("valHueRmse").textContent = m.hue_rmse != null ? `${m.hue_rmse.toFixed(2)}` : "--";
+
+      const tbody = document.getElementById("valTableBody");
+      tbody.innerHTML = "";
+      if (!data.rows.length) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--muted); padding:24px;">No validation pairs yet. Add a manual reading to begin testing.</td></tr>`;
+        return;
+      }
+
+      data.rows.forEach(r => {
+        const tr = document.createElement("tr");
+        const hErrCol = r.height_error > 2.0 ? "var(--red-text)" : "var(--text)";
+        const hueErrCol = r.hue_error > 5.0 ? "var(--red-text)" : "var(--text)";
+        const stCol = r.status === "Test - Healthy" ? "var(--good)" : "var(--red-text)";
+        tr.innerHTML = `
+          <td style="font-weight:700;">${r.record_id}</td>
+          <td>${r.cv_height.toFixed(1)} cm</td>
+          <td>${r.manual_height.toFixed(1)} cm</td>
+          <td style="font-weight:700; color:${hErrCol};">${r.height_error.toFixed(1)}</td>
+          <td>${r.cv_hue.toFixed(1)}</td>
+          <td>${r.manual_hue.toFixed(1)}</td>
+          <td style="font-weight:700; color:${hueErrCol};">${r.hue_error.toFixed(1)}</td>
+          <td style="font-weight:700; color:${stCol};">${r.status}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    async function openValidationModal() {
+      const res = await fetch("/api/records");
+      const data = await res.json();
+      const sel = document.getElementById("modalRecordSelect");
+      sel.innerHTML = "";
+      data.records.forEach(r => {
+        const opt = document.createElement("option");
+        opt.value = r.id;
+        opt.textContent = `${r.id} · ${r.plot} · median hue ${r.avg_hue.toFixed(1)}`;
+        sel.appendChild(opt);
+      });
+      document.getElementById("valModal").classList.add("show");
+    }
+
+    function closeValidationModal() {
+      document.getElementById("valModal").classList.remove("show");
+    }
+
+    async function submitValidationReading() {
+      const payload = {
+        record_id: document.getElementById("modalRecordSelect").value,
+        manual_height: parseFloat(document.getElementById("modalManualHeight").value),
+        manual_hue: parseFloat(document.getElementById("modalManualHue").value),
+        notes: document.getElementById("modalNotes").value
+      };
+      const res = await fetch("/api/validation", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const data = await res.json();
+      if (data.error) {
+        alert(data.error);
+        return;
+      }
+      closeValidationModal();
+      loadValidation();
+    }
+
+    /* STANDARDS */
+    function applyStandardsToUI(std) {
+      state.standards = std;
+      state.autoIntervalS = std.auto_drive_s || 5;
+      document.getElementById("stdHueLo").value = std.hue[0];
+      document.getElementById("stdHueHi").value = std.hue[1];
+      document.getElementById("stdHeightLo").value = std.height[0];
+      document.getElementById("stdHeightHi").value = std.height[1];
+      if (document.getElementById("stdPoleHeight") && std.pole !== undefined) {
+        document.getElementById("stdPoleHeight").value = Number(std.pole).toFixed(1);
+      }
+      document.getElementById("stdGpsN").value = std.gps_n;
+      document.getElementById("stdTilt").value = std.tilt;
+      document.getElementById("stdAutoS").value = std.auto_drive_s;
+      if (document.getElementById("stdSecPerMeter") && std.sec_per_meter !== undefined) {
+        document.getElementById("stdSecPerMeter").value = std.sec_per_meter;
+        applySecPerMeter(std.sec_per_meter);
+      }
+      drawHueBar();
+    }
+
+    function stepInput(id, delta) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const isFloat = id === "stdSecPerMeter" || id === "stdPoleHeight";
+      const min = isFloat ? parseFloat(el.min) : parseInt(el.min, 10);
+      const max = isFloat ? parseFloat(el.max) : parseInt(el.max, 10);
+      const cur = isFloat ? (parseFloat(el.value) || 0.0) : (parseInt(el.value, 10) || 0);
+      const val = Math.min(max, Math.max(min, cur + delta));
+      el.value = isFloat ? val.toFixed(1) : val;
+      updateStandardsPreview();
+    }
+
+    function updateStandardsPreview() {
+      drawHueBar();
+      saveStandards();
+    }
+
+    function drawHueBar() {
+      const canvas = document.getElementById("hueBarCanvas");
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      const w = rect.width || 400;
+      const h = 46;
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext("2d");
+
+      const minH = 30, maxH = 85;
+      const lo = Math.min(parseInt(document.getElementById("stdHueLo").value, 10) || 48, parseInt(document.getElementById("stdHueHi").value, 10) || 75);
+      const hi = Math.max(parseInt(document.getElementById("stdHueLo").value, 10) || 48, parseInt(document.getElementById("stdHueHi").value, 10) || 75);
+
+      const pad = 18;
+      const usable = Math.max(10, w - 2 * pad);
+      const xOf = v => pad + Math.max(0, Math.min(1, (v - minH) / (maxH - minH))) * usable;
+
+      const yEnd = Math.max(minH, Math.min(lo - 6, maxH));
+      const lgEnd = Math.max(yEnd, Math.min(lo, maxH));
+      const hgEnd = Math.max(lgEnd, Math.min(hi, maxH));
+
+      const segs = [
+        [minH, yEnd, "#e3b341"],
+        [yEnd, lgEnd, "#85c846"],
+        [lgEnd, hgEnd, "#2ea043"],
+        [hgEnd, maxH, "#165c26"]
+      ];
+      segs.forEach(([a, b, col]) => {
+        if (b > a) {
+          ctx.fillStyle = col;
+          ctx.fillRect(xOf(a), 6, xOf(b) - xOf(a) + 0.5, 14);
+        }
+      });
+
+      [lo, hi].forEach(v => {
+        const x = xOf(v);
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(x - 2, 4, 4, 18);
+        ctx.fillStyle = "#f3f6f4";
+        ctx.font = "bold 11px Inter, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText(String(v), x, 36);
+      });
+    }
+
+    async function saveStandards() {
+      const payload = {
+        hue_lo: parseInt(document.getElementById("stdHueLo").value, 10),
+        hue_hi: parseInt(document.getElementById("stdHueHi").value, 10),
+        height_lo: parseInt(document.getElementById("stdHeightLo").value, 10),
+        height_hi: parseInt(document.getElementById("stdHeightHi").value, 10),
+        pole: parseFloat(document.getElementById("stdPoleHeight")?.value || 1.2),
+        gps_n: parseInt(document.getElementById("stdGpsN").value, 10),
+        tilt: parseInt(document.getElementById("stdTilt").value, 10),
+        auto_drive_s: parseInt(document.getElementById("stdAutoS").value, 10),
+        sec_per_meter: parseFloat(document.getElementById("stdSecPerMeter")?.value || 3.0)
+      };
+      const res = await fetch("/api/standards", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const std = await res.json();
+      state.standards = std;
+      state.autoIntervalS = std.auto_drive_s;
+      if (std.sec_per_meter !== undefined) {
+        applySecPerMeter(std.sec_per_meter);
+      }
+      const btn = document.getElementById("saveStdBtn");
+      btn.textContent = "Saved";
+      setTimeout(() => { btn.textContent = "Save Standards"; }, 1200);
+    }
+
+    function resetStandardsDefaults() {
+      document.getElementById("stdHueLo").value = 48;
+      document.getElementById("stdHueHi").value = 75;
+      document.getElementById("stdHeightLo").value = 98;
+      document.getElementById("stdHeightHi").value = 101;
+      if (document.getElementById("stdPoleHeight")) {
+        document.getElementById("stdPoleHeight").value = "1.2";
+      }
+      document.getElementById("stdGpsN").value = 5;
+      document.getElementById("stdTilt").value = 15;
+      document.getElementById("stdAutoS").value = 5;
+      if (document.getElementById("stdSecPerMeter")) {
+        document.getElementById("stdSecPerMeter").value = 3.0;
+        applySecPerMeter(3.0);
+      }
+      saveStandards();
+      drawHueBar();
+    }
+
+    // =========================================================================
+    // CONFIGURABLE KEYBOARD SHORTCUTS
+    //
+    // Bindings are KeyboardEvent.code values so they survive a different
+    // keyboard layout, and they are kept per browser in localStorage.
+    // =========================================================================
+    const SHORTCUT_ACTIONS = [
+      { id: "forward", label: "Drive forward", fallback: "KeyW" },
+      { id: "backward", label: "Drive backward", fallback: "KeyS" },
+      { id: "left", label: "Turn left", fallback: "KeyA" },
+      { id: "right", label: "Turn right", fallback: "KeyD" },
+      { id: "stop", label: "Stop", fallback: "Space" },
+      { id: "capture", label: "Capture / evaluate", fallback: "Enter" },
+    ];
+    const SHORTCUT_STORE_KEY = "ricetrack.shortcuts.v1";
+    const SHORTCUT_MODIFIERS = [
+      "ShiftLeft", "ShiftRight", "ControlLeft", "ControlRight",
+      "AltLeft", "AltRight", "MetaLeft", "MetaRight",
+    ];
+
+    let shortcuts = {};             // action id -> KeyboardEvent.code
+    let shortcutCapturing = null;   // action id waiting for a key press
+
+    function keyLabel(code) {
+      if (!code) return "Not set";
+      if (code.startsWith("Key")) return code.slice(3);
+      if (code.startsWith("Digit")) return code.slice(5);
+      if (code.startsWith("Numpad")) return "Num " + code.slice(6);
+      if (code.startsWith("Arrow")) return code.slice(5) + " arrow";
+      const named = {
+        Space: "Space", Enter: "Enter", Escape: "Esc", Tab: "Tab",
+        Backspace: "Backspace", Delete: "Delete", Insert: "Insert",
+        Home: "Home", End: "End", PageUp: "Page Up", PageDown: "Page Down",
+        Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]",
+        Semicolon: ";", Quote: "'", Comma: ",", Period: ".",
+        Slash: "/", Backslash: "\\", Backquote: "`",
+      };
+      return named[code] || code;
+    }
+
+    function loadShortcuts() {
+      const out = {};
+      SHORTCUT_ACTIONS.forEach(a => { out[a.id] = a.fallback; });
+      try {
+        const raw = localStorage.getItem(SHORTCUT_STORE_KEY);
+        if (raw) {
+          const saved = JSON.parse(raw) || {};
+          SHORTCUT_ACTIONS.forEach(a => {
+            if (typeof saved[a.id] === "string" && saved[a.id]) out[a.id] = saved[a.id];
+          });
+        }
+      } catch (err) {
+        // Unreadable or private storage: the defaults below still apply.
+      }
+      shortcuts = out;
+    }
+
+    function saveShortcuts() {
+      try {
+        localStorage.setItem(SHORTCUT_STORE_KEY, JSON.stringify(shortcuts));
+      } catch (err) {
+        setShortcutMsg("This browser will not store the change, so it applies to this session only.");
+      }
+    }
+
+    function setShortcutMsg(text) {
+      const el = document.getElementById("shortcutMsg");
+      if (el) el.textContent = text || "";
+    }
+
+    function renderShortcuts() {
+      const box = document.getElementById("shortcutList");
+      if (!box) return;
+      box.innerHTML = "";
+      SHORTCUT_ACTIONS.forEach(action => {
+        const listening = shortcutCapturing === action.id;
+
+        const row = document.createElement("div");
+        row.className = "shortcut-row";
+
+        const name = document.createElement("span");
+        name.className = "shortcut-name";
+        name.textContent = action.label;
+
+        const key = document.createElement("button");
+        key.type = "button";
+        key.id = "shortcutKey-" + action.id;
+        key.className = "shortcut-key" + (listening ? " listening" : "");
+        key.textContent = listening ? "Press a key…" : keyLabel(shortcuts[action.id]);
+        key.setAttribute("aria-label",
+          `${action.label}: ${keyLabel(shortcuts[action.id])}. Activate, then press a new key.`);
+        key.onclick = () => beginShortcutCapture(action.id);
+
+        row.appendChild(name);
+        row.appendChild(key);
+        box.appendChild(row);
+      });
+    }
+
+    function beginShortcutCapture(actionId) {
+      shortcutCapturing = shortcutCapturing === actionId ? null : actionId;
+      setShortcutMsg(shortcutCapturing
+        ? "Press the key for this action, or Esc to cancel."
+        : "Change cancelled.");
+      renderShortcuts();
+      if (shortcutCapturing) {
+        const el = document.getElementById("shortcutKey-" + shortcutCapturing);
+        if (el) el.focus();
+      }
+    }
+
+    // Returns true when the key press was swallowed as a rebind, so the drive
+    // handler below never sees it.
+    function handleShortcutCapture(e) {
+      if (!shortcutCapturing) return false;
+      e.preventDefault();
+
+      if (e.code === "Escape") {
+        shortcutCapturing = null;
+        setShortcutMsg("Change cancelled.");
+        renderShortcuts();
+        return true;
+      }
+      if (!e.code || SHORTCUT_MODIFIERS.includes(e.code)) {
+        setShortcutMsg("Pick a key that is not a modifier on its own.");
+        return true;
+      }
+
+      const actionId = shortcutCapturing;
+      const action = SHORTCUT_ACTIONS.find(a => a.id === actionId);
+      const previous = shortcuts[actionId];
+      // One key cannot drive two actions, so a clash swaps rather than duplicates.
+      const clash = SHORTCUT_ACTIONS.find(a => a.id !== actionId && shortcuts[a.id] === e.code);
+
+      shortcuts[actionId] = e.code;
+      if (clash) shortcuts[clash.id] = previous;
+
+      shortcutCapturing = null;
+      saveShortcuts();
+      renderShortcuts();
+      refreshShortcutHints();
+      setShortcutMsg(clash
+        ? `${action.label} is now ${keyLabel(e.code)}. ${clash.label} swapped to ${keyLabel(previous)}.`
+        : `${action.label} is now ${keyLabel(e.code)}.`);
+      return true;
+    }
+
+    function resetShortcuts() {
+      SHORTCUT_ACTIONS.forEach(a => { shortcuts[a.id] = a.fallback; });
+      shortcutCapturing = null;
+      saveShortcuts();
+      renderShortcuts();
+      refreshShortcutHints();
+      setShortcutMsg("Shortcuts reset to W A S D, Space and Enter.");
+    }
+
+    // Keep the drive pad and Capture tooltips honest about the current bindings.
+    function refreshShortcutHints() {
+      const pads = {
+        forward: ["pad-forward", "Forward"],
+        backward: ["pad-backward", "Backward"],
+        left: ["pad-left", "Left"],
+        right: ["pad-right", "Right"],
+        stop: ["pad-stop", "Stop"],
+      };
+      Object.keys(pads).forEach(actionId => {
+        const [elId, name] = pads[actionId];
+        const el = document.getElementById(elId);
+        if (el) el.title = `${name} (${keyLabel(shortcuts[actionId])})`;
+      });
+      const cap = document.getElementById("captureBtn");
+      if (cap) cap.title = `Capture / evaluate (${keyLabel(shortcuts.capture)})`;
+    }
+
+    // Opens Settings straight at the shortcut editor.
+    function openKeyboardSettings() {
+      openSettingsDialog();
+      const group = document.getElementById("shortcutSettings");
+      if (group && group.scrollIntoView) {
+        try { group.scrollIntoView({ block: "center", behavior: "auto" }); }
+        catch (err) { group.scrollIntoView(); }
+      }
+      const first = document.getElementById("shortcutKey-forward");
+      if (first) first.focus();
+    }
+
+    function shortcutActionFor(code) {
+      const hit = SHORTCUT_ACTIONS.find(a => shortcuts[a.id] === code);
+      return hit ? hit.id : null;
+    }
+
+    function setupKeyboardShortcuts() {
+      window.addEventListener("keydown", e => {
+        // Rebinding wins, and works while the Settings dialog has focus.
+        if (handleShortcutCapture(e)) return;
+        if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+        if (state.activeTab !== "control") return;
+
+        const action = shortcutActionFor(e.code);
+        if (!action || e.repeat) return;
+        e.preventDefault();
+        if (action === "capture") onCaptureBtnClick();
+        else sendDrive(action);
+      });
+
+      window.addEventListener("keyup", e => {
+        if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+        if (state.activeTab !== "control") return;
+
+        const action = shortcutActionFor(e.code);
+        if (action && action !== "stop" && action !== "capture" && action === activeDriveCmd) {
+          e.preventDefault();
+          releaseDrive(true);
+        }
+      });
+
+      window.addEventListener("blur", () => {
+        releaseDrive(true);
+      });
+    }
+
+    window.addEventListener("DOMContentLoaded", initApp);
+  </script>
+</body>
+</html>
+

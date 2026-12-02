@@ -3,14 +3,14 @@ from datetime import datetime
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+    QComboBox, QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 )
 
 import database
-from common import MUTED, RED_TEXT, TEXT, button, card, kv_row, lbl, make_pixmap, pill, set_prop
+from common import CARD, GOOD, MUTED, RED_TEXT, TEXT, button, card, kv_row, lbl, make_pixmap, pill, set_prop
 
-COLUMN_WEIGHTS = [1, 1.5, 1, 1.2, 1, 1.3]
-COLUMN_TITLES = ["ID", "Date", "Plot", "Avg Height", "Median Hue", "Status"]
+COLUMN_WEIGHTS: list[int] = [10, 15, 10, 12, 10, 13]
+COLUMN_TITLES = ["ID", "CAPTURED", "PLOT", "AVG HEIGHT", "MEDIAN HUE", "STATUS"]
 
 
 def _format_date(iso_str):
@@ -68,7 +68,7 @@ class RecordRow(QFrame):
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(0)
+        outer.setSpacing(4)
 
         self.summary = ClickableFrame()
         set_prop(self.summary, "row", "true")
@@ -81,10 +81,10 @@ class RecordRow(QFrame):
         pill_text, pill_kind = _status_pill(record["status"])
         cells = [
             lbl(record["id"], 13, TEXT, "700"),
-            lbl(_format_date(record["captured_at"]), 13, TEXT),
-            lbl(record["plot"], 13, TEXT),
+            lbl(_format_date(record["captured_at"]), 13, MUTED, "600"),
+            lbl(record["plot"], 13, TEXT, "600"),
             lbl(f"{record['avg_height']:.1f} cm", 13, TEXT),
-            lbl(f"{record['avg_hue']:.0f}", 13, TEXT),
+            lbl(f"{record['avg_hue']:.0f}", 13, TEXT, "700"),
             pill(pill_text, pill_kind),
         ]
         for cell, weight in zip(cells, COLUMN_WEIGHTS):
@@ -105,13 +105,13 @@ class RecordRow(QFrame):
         frame = QFrame()
         set_prop(frame, "inset", "true")
         layout = QHBoxLayout(frame)
-        layout.setContentsMargins(16, 14, 16, 14)
-        layout.setSpacing(18)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(20)
 
         image_label = QLabel()
-        image_label.setFixedSize(112, 84)
+        image_label.setFixedSize(124, 92)
         image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        image_label.setStyleSheet("background:#000; border-radius:8px;")
+        image_label.setStyleSheet("background:#070a08; border: 1px solid #233029; border-radius:10px;")
         image_label.setScaledContents(True)
         pixmap = _decode_image(record.get("image"))
         if pixmap is not None:
@@ -119,7 +119,7 @@ class RecordRow(QFrame):
         else:
             image_label.setText("No image")
             image_label.setStyleSheet(
-                f"background:#000; border-radius:8px; color:{MUTED}; font-size:11px;"
+                f"background:#070a08; border: 1px solid #233029; border-radius:10px; color:{MUTED}; font-size:11px;"
             )
         layout.addWidget(image_label, 0, Qt.AlignmentFlag.AlignTop)
 
@@ -128,7 +128,7 @@ class RecordRow(QFrame):
         col1.addLayout(kv_row("Captured", lbl(_format_date_full(record["captured_at"]), 13, TEXT, "700"), MUTED))
         col1.addLayout(kv_row("Plot", lbl(record["plot"], 13, TEXT, "700"), MUTED))
         col1.addLayout(kv_row("Variant", lbl(record["variant"], 13, TEXT, "700"), MUTED))
-        col1.addLayout(kv_row("GPS", lbl(record["gps"], 13, TEXT, "700"), MUTED))
+        col1.addLayout(kv_row("GPS", lbl(record["gps"] or "No fix", 13, GOOD if record["gps"] else MUTED, "700"), MUTED))
         col1.addStretch()
         layout.addLayout(col1, 1)
 
@@ -139,7 +139,7 @@ class RecordRow(QFrame):
         hue_row.setSpacing(6)
         swatch = QFrame()
         swatch.setFixedSize(14, 14)
-        swatch.setStyleSheet(f"background:{_swatch_color(record['avg_hue'])}; border-radius:3px;")
+        swatch.setStyleSheet(f"background:{_swatch_color(record['avg_hue'])}; border-radius:4px;")
         hue_row.addWidget(swatch)
         hue_row.addWidget(lbl(f"{record['avg_hue']:.1f} · {record['leaf_report']}", 13, TEXT, "700"))
         hue_row.addStretch()
@@ -159,7 +159,7 @@ class RecordRow(QFrame):
             "Avg height",
             lbl(f"{record['avg_height']:.1f} cm · {record['height_report']}", 13, TEXT, "700"), MUTED,
         ))
-        status_color = RED_TEXT if "Inspection" in record["status"] else TEXT
+        status_color = RED_TEXT if "Inspection" in record["status"] else GOOD
         col2.addLayout(kv_row("Status", lbl(record["status"], 13, status_color, "700"), MUTED))
         col2.addStretch()
         layout.addLayout(col2, 1)
@@ -190,10 +190,10 @@ class RecordsPage(QWidget):
             combo.currentIndexChanged.connect(self.refresh)
             top.addWidget(combo)
         top.addStretch()
-        top.addWidget(button(" Field report", "dark", "file"))
+        top.addWidget(button(" Field Report", "dark", "file"))
         root.addLayout(top)
 
-        panel, pl = card(margins=(14, 12, 14, 14), spacing=10)
+        panel, pl = card(margins=(16, 12, 16, 14), spacing=10)
 
         header = QFrame()
         set_prop(header, "row", "true")
@@ -202,16 +202,25 @@ class RecordsPage(QWidget):
         hl.setContentsMargins(14, 0, 14, 0)
         hl.setSpacing(8)
         for title, weight in zip(COLUMN_TITLES, COLUMN_WEIGHTS):
-            label = lbl(title, 12, MUTED)
+            label = lbl(title, 11, MUTED, "700")
             label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             hl.addWidget(label, weight)
         pl.addWidget(header)
 
-        self.list_container = QVBoxLayout()
-        self.list_container.setSpacing(0)
-        pl.addLayout(self.list_container)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll_body = QWidget()
+        scroll_body.setObjectName("scrollbody")
+        scroll_body.setStyleSheet(f"QWidget#scrollbody {{ background: {CARD}; }}")
+        self.list_container = QVBoxLayout(scroll_body)
+        self.list_container.setContentsMargins(0, 0, 0, 0)
+        self.list_container.setSpacing(2)
+        self.list_container.addStretch()
+        scroll.setWidget(scroll_body)
+        pl.addWidget(scroll, 1)
 
-        self.empty_label = lbl("No records yet. Evaluate a photo from Control to add one.", 13, MUTED)
+        self.empty_label = lbl("No records yet. Capture or evaluate a photo from Rover Control to add one.", 13, MUTED)
         self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         pl.addWidget(self.empty_label)
 
@@ -224,15 +233,14 @@ class RecordsPage(QWidget):
                            12, MUTED), 1)
         pl.addLayout(note)
 
-        root.addWidget(panel)
-        root.addStretch()
+        root.addWidget(panel, 1)
 
         self._rows = []
         self.refresh()
 
     def _make_filter_combo(self):
         combo = QComboBox()
-        combo.setMinimumWidth(120)
+        combo.setMinimumWidth(130)
         return combo
 
     def _populate_combo(self, combo, values, labels=None):
@@ -266,14 +274,13 @@ class RecordsPage(QWidget):
                 status=self.status_filter.currentData(),
             )
         except Exception as exc:
-            # Keep the Records tab usable even if the local DB is unavailable.
             self._render_rows([])
             self.empty_label.setText(f"Unable to load records: {exc}")
             self.empty_label.setVisible(True)
             return
 
         self.empty_label.setText(
-            "No records yet. Evaluate a photo from Control to add one."
+            "No records yet. Capture or evaluate a photo from Rover Control to add one."
         )
         self._render_rows(records)
 
@@ -289,8 +296,8 @@ class RecordsPage(QWidget):
             self.list_container.removeWidget(row)
             row.deleteLater()
         self._rows = []
-        for record in records:
+        for index, record in enumerate(records):
             row = RecordRow(record)
-            self.list_container.addWidget(row)
+            self.list_container.insertWidget(index, row)
             self._rows.append(row)
         self.empty_label.setVisible(len(records) == 0)
