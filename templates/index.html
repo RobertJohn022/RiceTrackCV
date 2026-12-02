@@ -71,8 +71,8 @@
       color: var(--text);
       min-block-size: 100dvb;
       display: flex;
-      padding: 12px;
-      gap: 12px;
+      padding: 0;
+      gap: 0;
       overflow-x: hidden;
       font-size: 13px;
     }
@@ -151,16 +151,29 @@
     .mobile-menu-btn:active { background: rgba(0, 0, 0, 0.18); }
 
     /* Sidebar */
+    /* Fixed-height sidebar: stays put while the page scrolls. */
     .sidebar {
       width: 200px;
       min-width: 200px;
       background: var(--green);
-      border-radius: 14px;
-      padding: 18px 12px 14px;
+      padding: 18px 12px 12px;
       display: flex;
       flex-direction: column;
       gap: 6px;
+      position: sticky;
+      top: 0;
+      height: 100dvh;
+      align-self: flex-start;
     }
+    .sidebar-foot { display: flex; justify-content: flex-end; }
+    .sidebar-icon-btn {
+      width: 34px; height: 34px;
+      display: inline-flex; align-items: center; justify-content: center;
+      border: none; border-radius: 8px; background: transparent; color: #e3eed8; cursor: pointer;
+    }
+    .sidebar-icon-btn svg { width: 18px; height: 18px; }
+    .sidebar-icon-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+    .sidebar-icon-btn:active { background: rgba(0, 0, 0, 0.15); }
 
     .brand {
       display: flex;
@@ -215,13 +228,6 @@
 
     .nav-spacer { flex: 1; }
 
-    .session-box {
-      border-top: 1px solid rgba(255, 255, 255, 0.18);
-      padding: 10px 8px 2px;
-      color: #e3eed8;
-    }
-    .session-title { font-size: 12px; font-weight: 700; color: #ffffff; }
-    .session-sub { font-size: 11px; color: #d2e2c3; margin-top: 2px; line-height: 1.4; }
 
     /* Main area */
     .main-area {
@@ -230,6 +236,8 @@
       flex-direction: column;
       gap: 12px;
       min-width: 0;
+      padding: 12px;
+      min-block-size: 100dvh;
     }
 
     /* Top status strip: shown only when a module is missing or the rover is
@@ -681,6 +689,10 @@
     .setting-group h3 { font-size: 13px; font-weight: 700; color: var(--text); }
     .setting-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
     .setting-row label { cursor: pointer; }
+    .setting-num { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-weight: 700; }
+    .setting-unit { min-width: 26px; }
+    .setting-msg { font-size: 12px; color: var(--red-text); }
+    .setting-msg:empty { display: none; }
 
     dialog.mobile-drawer {
       margin: 0;
@@ -758,7 +770,50 @@
     .val-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); }
 
     /* Standards */
-    .standards-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .std-card { flex: 1; }
+    .std-inner { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+    #tab-standards [hidden] { display: none !important; }
+    .std-section { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+    .lcc-table { display: flex; flex-direction: column; gap: 8px; }
+    .lcc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px; align-items: center; gap: 12px; font-size: 14px; }
+    .lcc-name b { font-weight: 700; margin-right: 4px; }
+    .lcc-healthy { font-size: 13px; font-weight: 700; color: var(--good); }
+    .lcc-check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-weight: 600; cursor: pointer; }
+    .std-num {
+      width: 64px; padding: 6px 4px; text-align: center; font-weight: 700;
+      background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+    }
+    .std-num::-webkit-inner-spin-button, .std-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+    .std-num { -moz-appearance: textfield; }
+    .std-current { font-size: 12px; font-weight: 700; color: var(--good); }
+    .std-num-read { display: inline-block; color: var(--muted); border-style: dashed; }
+
+    /* Standards: rice variety bar */
+    #tab-standards { gap: 12px; }
+    .variety-card { gap: 10px; margin-bottom: 12px; }
+    .variety-row, .variety-name-editor {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .variety-row select { flex: 1 1 220px; min-width: 0; }
+    .variety-name-editor[hidden] { display: none; }
+    .variety-name-editor input { flex: 1 1 220px; min-width: 0; }
+    .variety-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+    .variety-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .variety-actions .grow { flex: 1; }
+    .std-title { font-size: 15px; font-weight: 700; margin: 0; }
+    .std-range { display: flex; align-items: center; gap: 8px; }
+    .std-to { color: var(--muted); font-weight: 600; }
+    .std-unit { color: var(--muted); font-weight: 700; min-width: 22px; }
+    .std-healthy { color: var(--good); font-weight: 700; }
+    .std-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .lcc-cal { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .lcc-cal[hidden], .std-note[hidden] { display: none; }
+    .std-note { font-size: 12px; color: var(--muted); }
+    .std-window { font-weight: 700; }
+    .std-window.bad { color: var(--red-text); }
     .stepper {
       display: inline-flex;
       align-items: center;
@@ -826,6 +881,7 @@
     /* Tablet and phone */
     @media (max-width: 960px) {
       body { flex-direction: column; padding: 10px; gap: 10px; }
+      .main-area { padding: 0; min-block-size: 0; }
       .sidebar { display: none; }
       .mobile-header { display: flex; }
       .control-grid, .standards-grid { grid-template-columns: 1fr; }
@@ -893,17 +949,14 @@
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
         Standards
       </button>
-      <button type="button" class="nav-btn" onclick="openSettingsDialog()">
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
-        Settings
-      </button>
     </nav>
 
     <div class="nav-spacer"></div>
 
-    <div class="session-box">
-      <div class="session-title">Session 07</div>
-      <div class="session-sub">PhilRice Muñoz<br><span id="sessionModeLbl">Offline mode</span></div>
+    <div class="sidebar-foot">
+      <button type="button" class="sidebar-icon-btn" aria-label="Settings" title="Settings" onclick="openSettingsDialog()">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      </button>
     </div>
   </aside>
 
@@ -925,11 +978,7 @@
         <button type="button" class="nav-btn" data-tab="standards" onclick="switchTab('standards'); closeMobileDrawer();">Standards</button>
         <button type="button" class="nav-btn" onclick="closeMobileDrawer(); openSettingsDialog();">Settings</button>
       </nav>
-      <div class="nav-spacer"></div>
-      <div class="session-box">
-        <div class="session-title">Session 07</div>
-        <div class="session-sub">PhilRice Muñoz · ESP32 AP</div>
-      </div>
+
     </div>
   </dialog>
 
@@ -965,8 +1014,46 @@
         </div>
       </div>
 
-      <!-- Camera source and the segmentation overlay toggle now live on the
-           Control tab, under the camera preview next to Start Live View. -->
+      <!-- Rover settings: shared by every rice variety, saved as soon as a
+           value changes. Camera source and the segmentation toggle live on the
+           Control tab, under the camera preview. -->
+      <div class="setting-group">
+        <h3>Camera mounting</h3>
+        <div class="setting-row">
+          <label for="setPoleHeight">Camera height</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setPoleHeight" min="0.3" max="3" step="0.1" inputmode="decimal" onchange="saveRoverSetting('pole')" /> <span class="setting-unit">m</span></span>
+        </div>
+        <div class="setting-row">
+          <label for="setCamDistance">Distance to crops</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setCamDistance" min="0.2" max="5" step="0.1" inputmode="decimal" onchange="saveRoverSetting('camera_distance')" /> <span class="setting-unit">m</span></span>
+        </div>
+        <div class="setting-row">
+          <label for="setCamTilt">Camera tilt (0° = level, facing straight ahead)</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setCamTilt" min="0" max="60" step="1" inputmode="decimal" onchange="saveRoverSetting('camera_tilt')" /> <span class="setting-unit">°</span></span>
+        </div>
+        <div class="setting-row">
+          <label for="setCropOffset">Crops below rover ground</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setCropOffset" min="-100" max="200" step="1" inputmode="numeric" onchange="saveRoverSetting('crop_offset')" /> <span class="setting-unit">cm</span></span>
+        </div>
+        <div class="setting-row">
+          <span>Measurable height</span>
+          <span class="std-window" id="setHeightWindow">—</span>
+        </div>
+        <div class="setting-msg" id="roverCamMsg" role="alert"></div>
+      </div>
+
+      <div class="setting-group">
+        <h3>Driving</h3>
+        <div class="setting-row">
+          <label for="setTilt">Max tilt (stops driving)</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setTilt" min="1" max="45" step="1" inputmode="numeric" onchange="saveRoverSetting('tilt')" /> <span class="setting-unit">°</span></span>
+        </div>
+        <div class="setting-row">
+          <label for="setSecPerMeter">Speed factor</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setSecPerMeter" min="0.5" max="30" step="0.5" inputmode="decimal" onchange="saveRoverSetting('sec_per_meter')" /> <span class="setting-unit">s/m</span></span>
+        </div>
+        <div class="setting-msg" id="roverDriveMsg" role="alert"></div>
+      </div>
 
       <div class="setting-group">
         <h3>Compass (MPU-6050)</h3>
@@ -1208,6 +1295,11 @@
               </div>
             </div>
 
+            <div class="kv-row">
+              <span class="kv-label">Standard</span>
+              <span class="kv-val" id="telStandard" title="Evaluate judges captures against this rice variety. Change it on the Standards tab.">&mdash;</span>
+            </div>
+
             <div class="kv-row" style="align-items:flex-start;">
               <span class="kv-label">Analysis</span>
               <span class="kv-val" id="telSummary" style="font-weight:400; max-width:72%;"></span>
@@ -1333,125 +1425,98 @@
       </div>
     </section>
 
-    <!-- TAB 5: STANDARDS -->
+    <!-- TAB 5: STANDARDS
+         Only what decides Healthy / Needs Inspection, per rice variety.
+         Camera mounting and driving limits live in Settings. -->
     <section class="tab-pane" id="tab-standards">
-      <div>
-        <select id="stdVariety">
-          <option>Variety: NSIC Rc 222 (Tubigan 18)</option>
-        </select>
-      </div>
+      <div class="card std-card">
+        <div class="std-inner">
+        <div class="variety-row">
+          <select id="stdVariety" aria-label="Rice variety" onchange="onVarietySelected(this.value)"></select>
+          <button type="button" class="btn small" id="varietyAddBtn" onclick="beginVarietyName('add')" title="Add a rice variety">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Add</span>
+          </button>
+          <button type="button" class="btn small" id="varietyRenameBtn" onclick="beginVarietyName('rename')">Rename</button>
+          <button type="button" class="btn small" id="varietyDeleteBtn" onclick="deleteSelectedVariety()">Delete</button>
+        </div>
 
-      <div class="standards-grid">
-        <div class="card">
-          <div style="font-size:15px; font-weight:700;">Leaf Color (HSV Hue)</div>
-          <div style="font-size:12px; color:var(--muted);">
-            Median HSV Hue is used for leaf classification; CIELAB L*a*b* is logged alongside each sample.
+        <div class="variety-name-editor" id="varietyNameEditor" hidden>
+          <label for="varietyNameInput" id="varietyNameLabel" class="variety-label">New variety name</label>
+          <input type="text" id="varietyNameInput" maxlength="60" autocomplete="off"
+            onkeydown="onVarietyNameKey(event)" />
+          <button type="button" class="btn primary small" id="varietyNameOk" onclick="confirmVarietyName()">Create</button>
+          <button type="button" class="btn small" onclick="cancelVarietyName()">Cancel</button>
+        </div>
+
+        <div class="variety-actions">
+          <span class="std-current" id="varietyCurrentTag" hidden>Current standard</span>
+          <button type="button" class="btn small" id="varietyCurrentBtn" onclick="setSelectedAsCurrent()">Set as current</button>
+          <span class="grow"></span>
+          <button type="button" class="btn small" id="varietyDiscardBtn" onclick="discardStandardsChanges()" hidden>Discard</button>
+          <button type="button" class="btn primary small" id="saveStdBtn" onclick="saveStandardsTab()">Save</button>
+        </div>
+
+        <div class="survey-error" id="stdError" style="display:none;" role="alert"></div>
+
+        <div class="std-section">
+          <div class="std-head">
+            <h2 class="std-title">Leaf color (hue)</h2>
+            <button type="button" class="btn small" id="lccCalBtn" onclick="beginLccCalibration()" title="Set the panel hues from a photo of the Leaf Color Chart">Calibrate</button>
           </div>
-          <canvas id="hueBarCanvas" height="46" style="width:100%; height:46px;"></canvas>
-          <div class="kv-row">
-            <span class="kv-label">Healthy Hue Band</span>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <div class="stepper">
-                <button onclick="stepInput('stdHueLo', -1)">−</button>
-                <input type="number" id="stdHueLo" min="25" max="85" value="48" onchange="updateStandardsPreview()" />
-                <button onclick="stepInput('stdHueLo', 1)">+</button>
-              </div>
-              <span style="color:var(--muted); font-weight:600;">to</span>
-              <div class="stepper">
-                <button onclick="stepInput('stdHueHi', -1)">−</button>
-                <input type="number" id="stdHueHi" min="25" max="85" value="75" onchange="updateStandardsPreview()" />
-                <button onclick="stepInput('stdHueHi', 1)">+</button>
-              </div>
+          <div class="lcc-cal" id="lccCalRow" hidden>
+            <button type="button" class="btn small" onclick="runLccCalibration(null)">Use camera</button>
+            <button type="button" class="btn small" onclick="document.getElementById('lccCalFile').click()">Choose photo</button>
+            <input type="file" id="lccCalFile" accept="image/*" hidden onchange="runLccCalibration(this.files[0]); this.value = '';" />
+            <button type="button" class="btn small" onclick="endLccCalibration()">Cancel</button>
+          </div>
+          <div class="std-note" id="lccCalNote" hidden role="status"></div>
+          <div class="lcc-table">
+            <div class="lcc-row">
+              <span class="lcc-name"><b>Panel 2</b> Yellowish</span>
+              <span class="std-range"><input type="number" class="std-num" id="stdP2Lo" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 2 lowest hue" /><span class="std-to">–</span><input type="number" class="std-num" id="stdP2Hi" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 2 highest hue" /></span>
+              <span class="lcc-healthy"></span>
+            </div>
+            <div class="lcc-row">
+              <span class="lcc-name"><b>Panel 3</b> Yellow green</span>
+              <span class="std-range"><input type="number" class="std-num" id="stdP3Lo" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 3 lowest hue" /><span class="std-to">–</span><input type="number" class="std-num" id="stdP3Hi" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 3 highest hue" /></span>
+              <span class="lcc-healthy"></span>
+            </div>
+            <div class="lcc-row">
+              <span class="lcc-name std-healthy"><b>Panel 4</b> Healthy green</span>
+              <span class="std-range"><input type="number" class="std-num" id="stdP4Lo" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 4 lowest hue" /><span class="std-to">–</span><input type="number" class="std-num" id="stdP4Hi" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 4 highest hue" /></span>
+              <span class="lcc-healthy">Healthy</span>
+            </div>
+            <div class="lcc-row">
+              <span class="lcc-name" id="stdP5Label"><b>Panel 5</b> Dark green</span>
+              <span class="std-range"><input type="number" class="std-num" id="stdP5Lo" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 5 lowest hue" /><span class="std-to">–</span><input type="number" class="std-num" id="stdP5Hi" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 5 highest hue" /></span>
+              <span class="lcc-healthy"><label class="lcc-check"><input type="checkbox" id="stdP5Healthy" checked onchange="updateStandardsPreview()" /> Healthy</label></span>
             </div>
           </div>
         </div>
 
-        <div class="card">
-          <div style="font-size:15px; font-weight:700;">Plant Height</div>
-          <div class="kv-row">
-            <span class="kv-label">Healthy Height Range</span>
-            <div style="display:flex; align-items:center; gap:8px;">
-              <div class="stepper">
-                <button onclick="stepInput('stdHeightLo', -1)">−</button>
-                <input type="number" id="stdHeightLo" min="10" max="250" value="98" onchange="updateStandardsPreview()" />
-                <button onclick="stepInput('stdHeightLo', 1)">+</button>
-              </div>
-              <span style="color:var(--muted); font-weight:600;">to</span>
-              <div class="stepper">
-                <button onclick="stepInput('stdHeightHi', -1)">−</button>
-                <input type="number" id="stdHeightHi" min="10" max="250" value="101" onchange="updateStandardsPreview()" />
-                <button onclick="stepInput('stdHeightHi', 1)">+</button>
-              </div>
-              <span style="color:var(--muted); font-weight:700;">cm</span>
-            </div>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Camera Mounting Height</span>
-            <div style="display:flex; align-items:center; gap:6px;">
-              <div class="stepper">
-                <button type="button" onclick="stepInput('stdPoleHeight', -0.1)">−</button>
-                <input type="number" id="stdPoleHeight" min="0.3" max="3.0" step="0.1" value="1.2" onchange="updateStandardsPreview()" />
-                <button type="button" onclick="stepInput('stdPoleHeight', 0.1)">+</button>
-              </div>
-              <span style="color:var(--muted); font-weight:700;">m</span>
-            </div>
+        <div class="std-section">
+          <h2 class="std-title">Plant height</h2>
+          <div class="lcc-row">
+            <span class="lcc-name">Healthy range</span>
+            <span class="std-range"><input type="number" class="std-num" id="stdHeightLo" min="10" max="250" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Lowest healthy height in cm" /><span class="std-to">–</span><input type="number" class="std-num" id="stdHeightHi" min="10" max="250" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Highest healthy height in cm" /></span>
+            <span class="lcc-healthy std-unit">cm</span>
           </div>
         </div>
 
-        <div class="card">
-          <div style="font-size:15px; font-weight:700;">Capture &amp; Auto-Drive Limits</div>
-          <div class="kv-row">
-            <span class="kv-label">GPS readings per capture</span>
-            <div class="stepper">
-              <button onclick="stepInput('stdGpsN', -1)">−</button>
-              <input type="number" id="stdGpsN" min="1" max="30" value="5" onchange="updateStandardsPreview()" />
-              <button onclick="stepInput('stdGpsN', 1)">+</button>
-            </div>
+        <div class="std-section">
+          <h2 class="std-title">Health Index weight</h2>
+          <div class="lcc-row">
+            <label class="lcc-name" for="stdColorWeight">Leaf color</label>
+            <span class="std-range"><input type="number" class="std-num" id="stdColorWeight" min="21" max="79" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Leaf color weight in percent" /></span>
+            <span class="lcc-healthy std-unit">%</span>
           </div>
-          <div class="kv-row">
-            <span class="kv-label">Max tilt angle (°)</span>
-            <div class="stepper">
-              <button onclick="stepInput('stdTilt', -1)">−</button>
-              <input type="number" id="stdTilt" min="1" max="45" value="15" onchange="updateStandardsPreview()" />
-              <button onclick="stepInput('stdTilt', 1)">+</button>
-            </div>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Train Auto-Drive cycle (s)</span>
-            <div class="stepper">
-              <button onclick="stepInput('stdAutoS', -1)">−</button>
-              <input type="number" id="stdAutoS" min="1" max="60" value="5" onchange="updateStandardsPreview()" />
-              <button onclick="stepInput('stdAutoS', 1)">+</button>
-            </div>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Speed factor (seconds / meter)</span>
-            <div class="stepper">
-              <button onclick="stepInput('stdSecPerMeter', -0.5)">−</button>
-              <input type="number" id="stdSecPerMeter" min="0.5" max="30" step="0.5" value="3.0" onchange="updateStandardsPreview()" />
-              <button onclick="stepInput('stdSecPerMeter', 0.5)">+</button>
-            </div>
+          <div class="lcc-row">
+            <span class="lcc-name">Plant height</span>
+            <span class="std-range"><span class="std-num std-num-read" id="stdHeightWeight">30</span></span>
+            <span class="lcc-healthy std-unit">%</span>
           </div>
         </div>
-
-        <div class="card">
-          <div style="font-size:15px; font-weight:700;">Calibration Info</div>
-          <div class="kv-row">
-            <span class="kv-label">Variety</span>
-            <span class="kv-val">NSIC Rc 222 (Tubigan 18)</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Reference</span>
-            <span class="kv-val" style="color:var(--good);">IRRI 4-Panel LCC</span>
-          </div>
-          <div class="kv-row">
-            <span class="kv-label">Validated by</span>
-            <span class="kv-val">Sir Jasper Talada</span>
-          </div>
-          <div style="display:flex; gap:10px; margin-top:auto;">
-            <button class="btn" style="flex:1;" onclick="resetStandardsDefaults()">Reset Defaults</button>
-            <button class="btn primary" id="saveStdBtn" style="flex:2;" onclick="saveStandards()">Save Standards</button>
-          </div>
         </div>
       </div>
     </section>
@@ -1611,6 +1676,7 @@
     function openSettingsDialog() {
       const dlg = document.getElementById("settingsDialog");
       if (dlg && !dlg.open) dlg.showModal();
+      loadRoverSettings();
     }
 
     function closeSettingsDialog() {
@@ -1848,6 +1914,7 @@
       document.querySelectorAll(".tab-pane").forEach(p => {
         p.classList.toggle("active", p.id === "tab-" + tabName);
       });
+      if (tabName === "standards" && !standardsDirty()) loadStandardsTab();
       const titles = {
         control: "Control",
         map: "Field Map",
@@ -1868,7 +1935,6 @@
       } else if (tabName === "validation") {
         loadValidation();
       } else if (tabName === "standards") {
-        drawHueBar();
       }
       announceStatus("Switched to " + titleText);
     }
@@ -1877,12 +1943,11 @@
       initUiPrefs();
       setLiveOverlay(state.liveOverlay, false);   // sync the segmentation toggle
 
-      // Load initial standards
-      try {
-        const res = await fetch("/api/standards");
-        const std = await res.json();
-        applyStandardsToUI(std);
-      } catch (e) {}
+      // Standards: varieties, the current standard and rover settings
+      await loadStandardsTab();
+      window.addEventListener("beforeunload", e => {
+        if (standardsDirty()) { e.preventDefault(); e.returnValue = ""; }
+      });
 
       // Keyboard shortcuts: stored bindings, the editor rows, and the tooltips
       loadShortcuts();
@@ -1899,7 +1964,6 @@
 
       window.addEventListener("resize", () => {
         if (state.activeTab === "map") drawFieldMap();
-        if (state.activeTab === "standards") drawHueBar();
       });
 
       setupMapInteraction();
@@ -2954,13 +3018,20 @@
         const chipClass = isHealthy ? "green" : "red";
         const chipText = isHealthy ? "Healthy" : "Inspect";
         const labStr = r.lab_l != null ? `${r.lab_l.toFixed(1)} / ${r.lab_a.toFixed(1)} / ${r.lab_b.toFixed(1)}` : "--";
+        // Nothing measures plant height yet; don't present the placeholder as data.
+        const heightMeasured = r.height_measured !== false;
+        const heightShort = heightMeasured ? `${r.avg_height.toFixed(1)} cm` : "Not measured";
+        const spread = heightMeasured && r.min_height != null && r.max_height != null
+          ? ` (${r.min_height.toFixed(1)}–${r.max_height.toFixed(1)})` : "";
+        const heightFull = heightMeasured
+          ? `${r.avg_height.toFixed(1)} cm${spread} · ${r.height_report}` : "Not measured";
 
         item.innerHTML = `
           <div class="rec-summary" onclick="this.parentElement.classList.toggle('expanded')">
             <div style="font-weight:700;">${r.id}</div>
             <div style="color:var(--muted);">${r.captured_short}</div>
             <div>${r.plot}</div>
-            <div>${r.avg_height.toFixed(1)} cm</div>
+            <div${heightMeasured ? "" : ' style="color:var(--muted);"'}>${heightShort}</div>
             <div style="font-weight:700;">${Math.round(r.avg_hue)}</div>
             <div><span class="chip ${chipClass}">${chipText}</span></div>
           </div>
@@ -2975,7 +3046,8 @@
             <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
               <div class="kv-row"><span class="kv-label">Median hue</span><span class="kv-val">${r.avg_hue.toFixed(1)} · ${r.leaf_report}</span></div>
               <div class="kv-row"><span class="kv-label">CIELAB (L*/a*/b*)</span><span class="kv-val">${labStr}</span></div>
-              <div class="kv-row"><span class="kv-label">Avg height</span><span class="kv-val">${r.avg_height.toFixed(1)} cm · ${r.height_report}</span></div>
+              <div class="kv-row"><span class="kv-label">Height (avg, min–max)</span><span class="kv-val">${heightFull}</span></div>
+              <div class="kv-row"><span class="kv-label">Health Index</span><span class="kv-val">${r.health_index != null ? r.health_index.toFixed(0) + "%" : "—"}</span></div>
               <div class="kv-row"><span class="kv-label">Status</span><span class="kv-val" style="color:${isHealthy ? 'var(--good)' : 'var(--red-text)'};">${r.status}</span></div>
             </div>
           </div>
@@ -3030,14 +3102,16 @@
 
       data.rows.forEach(r => {
         const tr = document.createElement("tr");
-        const hErrCol = r.height_error > 2.0 ? "var(--red-text)" : "var(--text)";
+        // No CV height was measured for this record, so there is no height error.
+        const cvMeasured = r.cv_height_report !== "not measured";
+        const hErrCol = cvMeasured && r.height_error > 2.0 ? "var(--red-text)" : "var(--text)";
         const hueErrCol = r.hue_error > 5.0 ? "var(--red-text)" : "var(--text)";
         const stCol = r.status === "Test - Healthy" ? "var(--good)" : "var(--red-text)";
         tr.innerHTML = `
           <td style="font-weight:700;">${r.record_id}</td>
-          <td>${r.cv_height.toFixed(1)} cm</td>
+          <td${cvMeasured ? "" : ' style="color:var(--muted);"'}>${cvMeasured ? r.cv_height.toFixed(1) + " cm" : "Not measured"}</td>
           <td>${r.manual_height.toFixed(1)} cm</td>
-          <td style="font-weight:700; color:${hErrCol};">${r.height_error.toFixed(1)}</td>
+          <td style="font-weight:700; color:${hErrCol};">${cvMeasured ? r.height_error.toFixed(1) : "—"}</td>
           <td>${r.cv_hue.toFixed(1)}</td>
           <td>${r.manual_hue.toFixed(1)}</td>
           <td style="font-weight:700; color:${hueErrCol};">${r.hue_error.toFixed(1)}</td>
@@ -3086,136 +3160,533 @@
       loadValidation();
     }
 
-    /* STANDARDS */
+    // =========================================================================
+    // STANDARDS: rice varieties
+    //
+    // Each variety holds its Leaf Color Chart hue bands and healthy height
+    // range. Exactly one is the current standard, which is what Evaluate on the
+    // Control tab is judged against. Nothing is saved until Save is pressed.
+    // Camera mounting and driving limits are rover settings (Settings dialog).
+    // =========================================================================
+    const STD_FLOAT_INPUTS = ["setSecPerMeter", "setPoleHeight", "setCamDistance"];
+    const stdState = {
+      varieties: [],
+      currentId: null,
+      selectedId: null,
+      saved: null,       // form values as last loaded or saved, to detect edits
+      nameMode: null,    // "add" | "rename" | null
+      busy: false,
+    };
+
+    // Kept for callers that hand over the /api/standards payload directly.
     function applyStandardsToUI(std) {
       state.standards = std;
       state.autoIntervalS = std.auto_drive_s || 5;
-      document.getElementById("stdHueLo").value = std.hue[0];
-      document.getElementById("stdHueHi").value = std.hue[1];
-      document.getElementById("stdHeightLo").value = std.height[0];
-      document.getElementById("stdHeightHi").value = std.height[1];
-      if (document.getElementById("stdPoleHeight") && std.pole !== undefined) {
-        document.getElementById("stdPoleHeight").value = Number(std.pole).toFixed(1);
-      }
-      document.getElementById("stdGpsN").value = std.gps_n;
-      document.getElementById("stdTilt").value = std.tilt;
-      document.getElementById("stdAutoS").value = std.auto_drive_s;
-      if (document.getElementById("stdSecPerMeter") && std.sec_per_meter !== undefined) {
-        document.getElementById("stdSecPerMeter").value = std.sec_per_meter;
-        applySecPerMeter(std.sec_per_meter);
-      }
-      drawHueBar();
+      setVal("telStandard", std.variety || "—");
     }
 
-    function stepInput(id, delta) {
+    function selectedVariety() {
+      return stdState.varieties.find(v => v.id === stdState.selectedId) || null;
+    }
+
+    function numVal(id) {
       const el = document.getElementById(id);
-      if (!el) return;
-      const isFloat = id === "stdSecPerMeter" || id === "stdPoleHeight";
-      const min = isFloat ? parseFloat(el.min) : parseInt(el.min, 10);
-      const max = isFloat ? parseFloat(el.max) : parseInt(el.max, 10);
-      const cur = isFloat ? (parseFloat(el.value) || 0.0) : (parseInt(el.value, 10) || 0);
-      const val = Math.min(max, Math.max(min, cur + delta));
-      el.value = isFloat ? val.toFixed(1) : val;
-      updateStandardsPreview();
+      if (!el) return null;
+      const n = STD_FLOAT_INPUTS.includes(id) ? parseFloat(el.value) : parseInt(el.value, 10);
+      return Number.isFinite(n) ? n : null;
+    }
+
+    function setNum(id, v, digits) {
+      const el = document.getElementById(id);
+      if (el && v !== undefined && v !== null) el.value = digits ? Number(v).toFixed(digits) : v;
+    }
+
+    // Leaf Color Chart panels, in hue order. Panel 4 is the healthy band.
+    const LCC_PANEL_UI = [
+      { n: 2, name: "Panel 2 · Yellowish" },
+      { n: 3, name: "Panel 3 · Yellow Green" },
+      { n: 4, name: "Panel 4 · Healthy Green" },
+      { n: 5, name: "Panel 5 · Dark Green" },
+    ];
+
+    function readPanels() {
+      const out = {};
+      LCC_PANEL_UI.forEach(({ n }) => { out[n] = [numVal(`stdP${n}Lo`), numVal(`stdP${n}Hi`)]; });
+      return out;
+    }
+
+    function readStandardsForm() {
+      const p5 = document.getElementById("stdP5Healthy");
+      return {
+        panels: readPanels(),
+        p5_healthy: p5 ? p5.checked : true,
+        height_lo: numVal("stdHeightLo"), height_hi: numVal("stdHeightHi"),
+        color_weight: numVal("stdColorWeight"),
+      };
+    }
+
+    function fillPanels(panels) {
+      if (!panels) return;
+      LCC_PANEL_UI.forEach(({ n }) => {
+        const band = panels[n] || panels[String(n)];
+        if (band) { setNum(`stdP${n}Lo`, band[0]); setNum(`stdP${n}Hi`, band[1]); }
+      });
+    }
+
+    function fillVarietyForm(v) {
+      if (!v) return;
+      fillPanels(v.panels);
+      const p5 = document.getElementById("stdP5Healthy");
+      if (p5) p5.checked = v.p5_healthy !== false;
+      setNum("stdHeightLo", v.height[0]); setNum("stdHeightHi", v.height[1]);
+      setNum("stdColorWeight", v.color_weight !== undefined ? v.color_weight : 70);
+    }
+
+    function standardsDirty() {
+      return !!stdState.saved
+        && JSON.stringify(readStandardsForm()) !== JSON.stringify(stdState.saved);
+    }
+
+    function showStdError(msg) {
+      const box = document.getElementById("stdError");
+      if (!box) return;
+      box.textContent = msg || "";
+      box.style.display = msg ? "block" : "none";
+    }
+
+    function renderVarietySelect() {
+      const sel = document.getElementById("stdVariety");
+      if (!sel) return;
+      sel.innerHTML = "";
+      stdState.varieties.forEach(v => {
+        const opt = document.createElement("option");
+        opt.value = String(v.id);
+        opt.textContent = v.is_current ? `${v.name} · current` : v.name;
+        sel.appendChild(opt);
+      });
+      if (stdState.selectedId !== null) sel.value = String(stdState.selectedId);
+    }
+
+    // Status line, and which actions make sense for the selected variety.
+    function refreshStandardsStatus() {
+      const v = selectedVariety();
+      const dirty = standardsDirty();
+      const busy = stdState.busy;
+
+      const save = document.getElementById("saveStdBtn");
+      const discard = document.getElementById("varietyDiscardBtn");
+      const makeCurrent = document.getElementById("varietyCurrentBtn");
+      const del = document.getElementById("varietyDeleteBtn");
+      const rename = document.getElementById("varietyRenameBtn");
+      const currentTag = document.getElementById("varietyCurrentTag");
+      if (save) save.disabled = busy || !dirty;
+      if (discard) { discard.hidden = !dirty; discard.disabled = busy; }
+      if (rename) rename.disabled = busy || !v;
+      if (makeCurrent) {
+        makeCurrent.hidden = !v || v.is_current;
+        makeCurrent.disabled = busy;
+        makeCurrent.title = "Judge new evaluations against this variety";
+      }
+      if (currentTag) currentTag.hidden = !(v && v.is_current);
+      if (del) {
+        const blocked = !v || v.is_current || (v.record_count || 0) > 0;
+        del.disabled = busy || blocked;
+        del.title = !v ? "" : v.is_current
+          ? "Set another variety as current before deleting this one"
+          : (v.record_count || 0) > 0
+            ? "Kept because records were judged against it. Rename it instead."
+            : "Delete this variety";
+      }
     }
 
     function updateStandardsPreview() {
-      drawHueBar();
-      saveStandards();
+      const p5 = document.getElementById("stdP5Healthy");
+      const label = document.getElementById("stdP5Label");
+      if (p5 && label) label.classList.toggle("std-healthy", p5.checked);
+      // height gets whatever colour does not
+      const cw = numVal("stdColorWeight"), hw = document.getElementById("stdHeightWeight");
+      if (hw) hw.textContent = cw === null ? "—" : String(100 - cw);
+      refreshStandardsStatus();
     }
 
-    function drawHueBar() {
-      const canvas = document.getElementById("hueBarCanvas");
-      if (!canvas) return;
-      const rect = canvas.getBoundingClientRect();
-      const w = rect.width || 400;
-      const h = 46;
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
 
-      const minH = 30, maxH = 85;
-      const lo = Math.min(parseInt(document.getElementById("stdHueLo").value, 10) || 48, parseInt(document.getElementById("stdHueHi").value, 10) || 75);
-      const hi = Math.max(parseInt(document.getElementById("stdHueLo").value, 10) || 48, parseInt(document.getElementById("stdHueHi").value, 10) || 75);
+    async function stdFetch(url, opts) {
+      const res = await fetch(url, opts);
+      let data = {};
+      try { data = await res.json(); } catch (err) { /* empty body */ }
+      if (!res.ok || data.ok === false) throw new Error(data.error || `Request failed (${res.status})`);
+      return data;
+    }
 
-      const pad = 18;
-      const usable = Math.max(10, w - 2 * pad);
-      const xOf = v => pad + Math.max(0, Math.min(1, (v - minH) / (maxH - minH))) * usable;
+    function jsonBody(method, payload) {
+      return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) };
+    }
 
-      const yEnd = Math.max(minH, Math.min(lo - 6, maxH));
-      const lgEnd = Math.max(yEnd, Math.min(lo, maxH));
-      const hgEnd = Math.max(lgEnd, Math.min(hi, maxH));
+    // Reload the variety list; keep a selection if given.
+    async function loadStandardsTab(selectId) {
+      try {
+        const [vres, std] = await Promise.all([
+          stdFetch("/api/varieties"),
+          stdFetch("/api/standards"),
+        ]);
+        stdState.varieties = vres.varieties || [];
+        stdState.currentId = vres.current_id;
+        const want = selectId !== undefined ? selectId : stdState.selectedId;
+        stdState.selectedId = stdState.varieties.some(v => v.id === want) ? want : vres.current_id;
 
-      const segs = [
-        [minH, yEnd, "#e3b341"],
-        [yEnd, lgEnd, "#85c846"],
-        [lgEnd, hgEnd, "#2ea043"],
-        [hgEnd, maxH, "#165c26"]
-      ];
-      segs.forEach(([a, b, col]) => {
-        if (b > a) {
-          ctx.fillStyle = col;
-          ctx.fillRect(xOf(a), 6, xOf(b) - xOf(a) + 0.5, 14);
+        renderVarietySelect();
+        fillVarietyForm(selectedVariety());
+        stdState.saved = readStandardsForm();
+        applyStandardsToUI(std);
+        if (std.sec_per_meter !== undefined) applySecPerMeter(std.sec_per_meter);
+        showStdError("");
+      } catch (err) {
+        showStdError(`Could not load the standards: ${err.message}`);
+      }
+      updateStandardsPreview();
+    }
+
+    function onVarietySelected(value) {
+      const id = parseInt(value, 10);
+      if (id === stdState.selectedId) return;
+      if (standardsDirty() && !confirm("Discard the unsaved changes to this variety?")) {
+        renderVarietySelect();        // put the dropdown back
+        return;
+      }
+      cancelVarietyName();
+      stdState.selectedId = id;
+      fillVarietyForm(selectedVariety());
+      // Rover settings are shared, so only the variety half of the snapshot changes.
+      const f = readStandardsForm();
+      stdState.saved = Object.assign({}, stdState.saved, {
+        panels: f.panels, p5_healthy: f.p5_healthy, color_weight: f.color_weight,
+        height_lo: f.height_lo, height_hi: f.height_hi,
+      });
+      endLccCalibration();
+      showStdError("");
+      updateStandardsPreview();
+    }
+
+    function beginVarietyName(mode) {
+      const v = selectedVariety();
+      if (mode === "rename" && !v) return;
+      stdState.nameMode = mode;
+      const editor = document.getElementById("varietyNameEditor");
+      const input = document.getElementById("varietyNameInput");
+      const label = document.getElementById("varietyNameLabel");
+      const ok = document.getElementById("varietyNameOk");
+      if (!editor || !input) return;
+      editor.hidden = false;
+      if (mode === "add") {
+        label.textContent = "New variety name";
+        ok.textContent = "Create";
+        input.value = "";
+        input.placeholder = "e.g. NSIC Rc 160 (Tubigan 14)";
+      } else {
+        label.textContent = "Rename variety";
+        ok.textContent = "Rename";
+        input.value = v.name;
+        input.placeholder = "";
+      }
+      showStdError("");
+      input.focus();
+      if (input.select) input.select();
+    }
+
+    function cancelVarietyName() {
+      stdState.nameMode = null;
+      const editor = document.getElementById("varietyNameEditor");
+      if (editor) editor.hidden = true;
+    }
+
+    function onVarietyNameKey(e) {
+      if (e.key === "Enter") { e.preventDefault(); confirmVarietyName(); }
+      else if (e.key === "Escape") { e.preventDefault(); cancelVarietyName(); }
+    }
+
+    async function confirmVarietyName() {
+      const input = document.getElementById("varietyNameInput");
+      const name = (input ? input.value : "").trim();
+      if (!name) { showStdError("Give the variety a name."); return; }
+      const f = readStandardsForm();
+      stdState.busy = true; refreshStandardsStatus();
+      try {
+        if (stdState.nameMode === "add") {
+          // A new variety starts from the ranges on screen, saved or not.
+          const data = await stdFetch("/api/varieties", jsonBody("POST", {
+            name, panels: f.panels, p5_healthy: f.p5_healthy,
+            height_lo: f.height_lo, height_hi: f.height_hi, color_weight: f.color_weight,
+          }));
+          cancelVarietyName();
+          await loadStandardsTab(data.variety.id);
+          announceStatus(`Added ${data.variety.name}`);
+        } else if (stdState.nameMode === "rename") {
+          // Rename only: unsaved range edits stay unsaved.
+          const v = selectedVariety();
+          const data = await stdFetch(`/api/varieties/${v.id}`, jsonBody("PUT", { name }));
+          cancelVarietyName();
+          const keep = readStandardsForm();
+          await loadStandardsTab(v.id);
+          fillVarietyForm(Object.assign({}, data.variety, {
+            panels: keep.panels, p5_healthy: keep.p5_healthy, color_weight: keep.color_weight,
+            height: [keep.height_lo, keep.height_hi],
+          }));
+          announceStatus(`Renamed to ${data.variety.name}`);
         }
-      });
-
-      [lo, hi].forEach(v => {
-        const x = xOf(v);
-        ctx.fillStyle = "#ffffff";
-        ctx.fillRect(x - 2, 4, 4, 18);
-        ctx.fillStyle = "#f3f6f4";
-        ctx.font = "bold 11px Inter, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText(String(v), x, 36);
-      });
+      } catch (err) {
+        showStdError(err.message);
+      } finally {
+        stdState.busy = false;
+        updateStandardsPreview();
+      }
     }
 
-    async function saveStandards() {
-      const payload = {
-        hue_lo: parseInt(document.getElementById("stdHueLo").value, 10),
-        hue_hi: parseInt(document.getElementById("stdHueHi").value, 10),
-        height_lo: parseInt(document.getElementById("stdHeightLo").value, 10),
-        height_hi: parseInt(document.getElementById("stdHeightHi").value, 10),
-        pole: parseFloat(document.getElementById("stdPoleHeight")?.value || 1.2),
-        gps_n: parseInt(document.getElementById("stdGpsN").value, 10),
-        tilt: parseInt(document.getElementById("stdTilt").value, 10),
-        auto_drive_s: parseInt(document.getElementById("stdAutoS").value, 10),
-        sec_per_meter: parseFloat(document.getElementById("stdSecPerMeter")?.value || 3.0)
-      };
-      const res = await fetch("/api/standards", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const std = await res.json();
-      state.standards = std;
-      state.autoIntervalS = std.auto_drive_s;
-      if (std.sec_per_meter !== undefined) {
-        applySecPerMeter(std.sec_per_meter);
+    // Same rules the server applies, checked first so a bad value never leaves the page.
+    function validateStandardsForm(f) {
+      for (const { n, name } of LCC_PANEL_UI) {
+        const [lo, hi] = f.panels[n];
+        if (lo === null || hi === null || lo < 0 || hi > 179) return `${name} must stay within hue 0 to 179.`;
+        if (lo > hi) return `${name}: the low hue is above the high hue.`;
       }
-      const btn = document.getElementById("saveStdBtn");
-      btn.textContent = "Saved";
-      setTimeout(() => { btn.textContent = "Save Standards"; }, 1200);
+      for (let i = 1; i < LCC_PANEL_UI.length; i++) {
+        const below = LCC_PANEL_UI[i - 1], above = LCC_PANEL_UI[i];
+        if (f.panels[above.n][0] <= f.panels[below.n][1]) {
+          return `${above.name} must start above ${below.name} (which ends at ${f.panels[below.n][1]}).`;
+        }
+      }
+      for (const key of ["height_lo", "height_hi"]) {
+        const v = f[key];
+        if (v === null || v < 10 || v > 250) return "Height must be between 10 and 250 cm.";
+      }
+      if (f.height_lo > f.height_hi) return "The lowest healthy height is above the highest.";
+      if (f.color_weight === null || f.color_weight < 21 || f.color_weight > 79) {
+        return "Leaf color weight must be between 21 and 79%, so both color and height count.";
+      }
+      return "";
     }
 
-    function resetStandardsDefaults() {
-      document.getElementById("stdHueLo").value = 48;
-      document.getElementById("stdHueHi").value = 75;
-      document.getElementById("stdHeightLo").value = 98;
-      document.getElementById("stdHeightHi").value = 101;
-      if (document.getElementById("stdPoleHeight")) {
-        document.getElementById("stdPoleHeight").value = "1.2";
+    // Save the selected variety's bands and height range.
+    async function saveStandardsTab() {
+      const v = selectedVariety();
+      const f = readStandardsForm();
+      const problem = validateStandardsForm(f);
+      if (problem) { showStdError(problem); return false; }
+      showStdError("");
+      stdState.busy = true; refreshStandardsStatus();
+      try {
+        if (v) {
+          await stdFetch(`/api/varieties/${v.id}`, jsonBody("PUT", {
+            name: v.name, panels: f.panels, p5_healthy: f.p5_healthy,
+            height_lo: f.height_lo, height_hi: f.height_hi, color_weight: f.color_weight,
+          }));
+        }
+        await loadStandardsTab(v ? v.id : undefined);
+        const btn = document.getElementById("saveStdBtn");
+        if (btn) { btn.textContent = "Saved"; setTimeout(() => { btn.textContent = "Save"; }, 1200); }
+        announceStatus(v ? `Saved ${v.name}` : "Saved");
+        return true;
+      } catch (err) {
+        showStdError(err.message);
+        return false;
+      } finally {
+        stdState.busy = false;
+        updateStandardsPreview();
       }
-      document.getElementById("stdGpsN").value = 5;
-      document.getElementById("stdTilt").value = 15;
-      document.getElementById("stdAutoS").value = 5;
-      if (document.getElementById("stdSecPerMeter")) {
-        document.getElementById("stdSecPerMeter").value = 3.0;
-        applySecPerMeter(3.0);
-      }
-      saveStandards();
-      drawHueBar();
     }
+
+    async function setSelectedAsCurrent() {
+      const v = selectedVariety();
+      if (!v || v.is_current) return;
+      // The standard should be exactly what is on screen, so save edits first.
+      if (standardsDirty() && !(await saveStandardsTab())) return;
+      stdState.busy = true; refreshStandardsStatus();
+      try {
+        await stdFetch(`/api/varieties/${v.id}/current`, { method: "POST" });
+        await loadStandardsTab(v.id);
+        announceStatus(`${v.name} is now the current standard`);
+      } catch (err) {
+        showStdError(err.message);
+      } finally {
+        stdState.busy = false;
+        updateStandardsPreview();
+      }
+    }
+
+    async function deleteSelectedVariety() {
+      const v = selectedVariety();
+      if (!v) return;
+      if (!confirm(`Delete ${v.name}? This cannot be undone.`)) return;
+      stdState.busy = true; refreshStandardsStatus();
+      try {
+        await stdFetch(`/api/varieties/${v.id}`, { method: "DELETE" });
+        await loadStandardsTab(stdState.currentId);
+        announceStatus(`Deleted ${v.name}`);
+      } catch (err) {
+        showStdError(err.message);
+      } finally {
+        stdState.busy = false;
+        updateStandardsPreview();
+      }
+    }
+
+    function discardStandardsChanges() {
+      if (!stdState.saved) return;
+      fillVarietyForm(Object.assign({}, selectedVariety(), {
+        panels: stdState.saved.panels,
+        p5_healthy: stdState.saved.p5_healthy,
+        color_weight: stdState.saved.color_weight,
+        height: [stdState.saved.height_lo, stdState.saved.height_hi],
+      }));
+      showStdError("");
+      endLccCalibration();
+      updateStandardsPreview();
+    }
+
+    // Leaf Color Chart calibration: measure the four panels in a photo of the
+    // physical chart and fill in the hue bands. Nothing is saved until Save.
+    function setLccNote(text) {
+      const note = document.getElementById("lccCalNote");
+      if (!note) return;
+      note.textContent = text || "";
+      note.hidden = !text;
+    }
+
+    function beginLccCalibration() {
+      const row = document.getElementById("lccCalRow");
+      if (row) row.hidden = false;
+      setLccNote("Lay the chart flat on white paper, in shade, and fill the frame.");
+      showStdError("");
+    }
+
+    function endLccCalibration() {
+      const row = document.getElementById("lccCalRow");
+      if (row) row.hidden = true;
+      setLccNote("");
+    }
+
+    async function runLccCalibration(file) {
+      if (file === undefined) return;          // file dialog closed without a choice
+      showStdError("");
+      setLccNote("Measuring the chart…");
+      stdState.busy = true; refreshStandardsStatus();
+      try {
+        let opts = { method: "POST" };
+        if (file) {
+          const form = new FormData();
+          form.append("file", file);
+          opts = { method: "POST", body: form };
+        }
+        const data = await stdFetch("/api/lcc_calibration", opts);
+        fillPanels(data.bands);
+        const row = document.getElementById("lccCalRow");
+        if (row) row.hidden = true;
+        const hues = data.panels.map(p => Math.round(p.hue)).join(" · ");
+        const extra = (data.warnings || []).join(" ");
+        setLccNote(`Chart hues ${hues}. Review the bands, then Save.${extra ? " " + extra : ""}`);
+      } catch (err) {
+        setLccNote("");
+        showStdError(err.message);
+      } finally {
+        stdState.busy = false;
+        updateStandardsPreview();
+      }
+    }
+
+
+    // =========================================================================
+    // ROVER SETTINGS (Settings dialog): camera mounting and driving limits.
+    // Shared by every variety; each value is saved as soon as it changes.
+    // =========================================================================
+    const ROVER_FIELDS = {
+      pole:            { id: "setPoleHeight",  lo: 0.3, hi: 3,  digits: 1, label: "Camera height",    unit: "m",   msg: "roverCamMsg" },
+      camera_distance: { id: "setCamDistance", lo: 0.2, hi: 5,  digits: 1, label: "Distance to crops", unit: "m",   msg: "roverCamMsg" },
+      camera_tilt:     { id: "setCamTilt",     lo: 0,   hi: 60, digits: 0, label: "Camera tilt",       unit: "° down", msg: "roverCamMsg" },
+      // stored in metres, typed in cm
+      crop_offset:     { id: "setCropOffset",  lo: -100, hi: 200, digits: 0, label: "Crops below rover ground", unit: "cm", msg: "roverCamMsg", scale: 100 },
+      tilt:            { id: "setTilt",        lo: 1,   hi: 45, digits: 0, label: "Max tilt",          unit: "°",   msg: "roverDriveMsg" },
+      sec_per_meter:   { id: "setSecPerMeter", lo: 0.5, hi: 30, digits: 1, label: "Speed factor",      unit: "s/m", msg: "roverDriveMsg" },
+    };
+    const roverState = { saved: {}, vfov: 48.8 };
+
+    function setRoverMsg(id, text) {
+      const el = document.getElementById(id);
+      if (el) el.textContent = text || "";
+    }
+
+    function fillRoverField(key, value) {
+      const f = ROVER_FIELDS[key], el = document.getElementById(f.id);
+      if (el && value !== undefined && value !== null) {
+        const shown = Number(value) * (f.scale || 1);
+        el.value = f.digits ? shown.toFixed(f.digits) : String(Math.round(shown));
+      }
+    }
+
+    async function loadRoverSettings() {
+      try {
+        const [rover, std] = await Promise.all([stdFetch("/api/rover_settings"), stdFetch("/api/standards")]);
+        Object.keys(ROVER_FIELDS).forEach(k => { roverState.saved[k] = rover[k]; fillRoverField(k, rover[k]); });
+        if (rover.camera_vfov) roverState.vfov = rover.camera_vfov;
+        applyStandardsToUI(std);
+        setRoverMsg("roverCamMsg", ""); setRoverMsg("roverDriveMsg", "");
+      } catch (err) {
+        setRoverMsg("roverCamMsg", `Could not load the rover settings: ${err.message}`);
+      }
+      updateHeightWindow();
+    }
+
+    async function saveRoverSetting(key) {
+      const f = ROVER_FIELDS[key], el = document.getElementById(f.id);
+      if (!el) return;
+      const val = parseFloat(el.value);
+      if (!Number.isFinite(val) || val < f.lo || val > f.hi) {
+        setRoverMsg(f.msg, `${f.label} must be between ${f.lo} and ${f.hi} ${f.unit}.`);
+        fillRoverField(key, roverState.saved[key]);
+        updateHeightWindow();
+        return;
+      }
+      const stored = val / (f.scale || 1);
+      try {
+        await stdFetch("/api/rover_settings", jsonBody("POST", { [key]: stored }));
+        roverState.saved[key] = stored;
+        fillRoverField(key, stored);
+        setRoverMsg(f.msg, "");
+        if (key === "sec_per_meter") applySecPerMeter(val);
+        announceStatus(`${f.label} saved`);
+      } catch (err) {
+        setRoverMsg(f.msg, err.message);
+        fillRoverField(key, roverState.saved[key]);
+      }
+      updateHeightWindow();
+    }
+
+    // Plant heights the camera can measure from where it is mounted, counted
+    // from the plant base. Same geometry as vision.row_height_cm. The plants
+    // must be taller than the camera, so camera height + crop depth is the floor.
+    function measurableHeightCm(poleM, distM, vfovDeg, tiltDeg, offsetM) {
+      if (!(poleM > 0) || !(distM > 0) || !(vfovDeg > 0)) return null;
+      const rad = d => d * Math.PI / 180;
+      const topAngle = tiltDeg - vfovDeg / 2;
+      const top = (poleM - distM * Math.tan(rad(topAngle)) + offsetM) * 100;
+      const floor = (poleM + offsetM) * 100;
+      return [Math.max(0, Math.round(floor)), Math.floor(top)];
+    }
+
+    // Shown red when the current standard's healthy height range does not
+    // fit inside what the camera can measure.
+    function updateHeightWindow() {
+      const el = document.getElementById("setHeightWindow");
+      if (!el) return;
+      const r = roverState.saved;
+      const w = measurableHeightCm(r.pole, r.camera_distance, roverState.vfov,
+                                   r.camera_tilt || 0, r.crop_offset || 0);
+      if (!w) { el.textContent = "—"; el.classList.remove("bad"); el.title = ""; return; }
+      el.textContent = `${w[0]}–${w[1]} cm`;
+      const h = state.standards && state.standards.height;
+      const bad = !!h && (h[0] <= w[0] || h[1] > w[1]);
+      el.classList.toggle("bad", bad);
+      el.title = bad ? `${state.standards.variety}'s healthy height (${h[0]}–${h[1]} cm) is outside this range` : "";
+    }
+
 
     // =========================================================================
     // CONFIGURABLE KEYBOARD SHORTCUTS

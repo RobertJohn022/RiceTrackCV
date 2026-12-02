@@ -7,3 +7,4 @@ __pycache__/
 # Field data (big, changes every test). Remove these lines if you want them in git.
 captures/
 farm_captures/
+/__pycache__

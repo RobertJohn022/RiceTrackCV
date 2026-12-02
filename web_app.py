@@ -25,7 +25,7 @@ from pydantic import BaseModel
 import numpy as np
 import uvicorn
 
-from common import STANDARDS
+from common import STANDARDS, default_lcc_panels, healthy_hue_span, hue_is_healthy, lcc_bands
 import database
 import pdf_manuals
 from esp32_hardware import (
@@ -35,7 +35,12 @@ from esp32_hardware import (
     ESP32MPU6050,
     ESP32NEO6MGPS,
 )
-from vision import NoVegetationDetected, detect_scene, draw_scene_alert, encode_thumbnail, evaluate, overlay_mask
+from dataclasses import replace as dc_replace
+from vision import (
+    CAMERA_VFOV_DEG, HeightResult, LccCalibrationError, NoVegetationDetected, calibrate_lcc,
+    detect_scene, draw_scene_alert, encode_thumbnail, estimate_canopy_height, evaluate,
+    overlay_mask,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 TEMPLATE_PATH = BASE_DIR / "templates" / "index.html"
@@ -379,20 +384,22 @@ class WebHardwareHub:
             return None
         try:
             res = evaluate(frame)
-            rec_id = database.insert_record(
-                {
-                    "avg_hue": res.median_hue,
-                    "leaf_report": res.tone,
-                    "image": encode_thumbnail(frame),
-                    "raw_bgr": frame,
-                    "lab_l": res.lab_l,
-                    "lab_a": res.lab_a,
-                    "lab_b": res.lab_b,
-                    "hue_method": "median",
-                    "segmentation_v_min": 12,
-                    "gps": f"{self._sim_lat:.5f}, {self._sim_lon:.5f}",
-                }
-            )
+            rec = {
+                "avg_hue": res.median_hue,
+                "leaf_report": res.tone,
+                "image": encode_thumbnail(frame),
+                "raw_bgr": frame,
+                "lab_l": res.lab_l,
+                "lab_a": res.lab_a,
+                "lab_b": res.lab_b,
+                "hue_method": "median",
+                "segmentation_v_min": 12,
+                # Same rule as a manual capture: only a real GPS fix is stored.
+                "gps": f"{self.lat:.5f}, {self.lon:.5f}" if self.gps_state == "fix" else "",
+            }
+            # The rover has just turned to face the crop, so this is a live capture.
+            rec.update(_measurement_fields(res, _measure_height(res.mask, live=True)))
+            rec_id = database.insert_record(rec)
             return rec_id
         except Exception:
             return None
@@ -855,8 +862,7 @@ class WebHardwareHub:
                 try:
                     res = evaluate(frame)
                     self._last_live_result = res
-                    hue_lo, hue_hi = STANDARDS["hue"]
-                    in_band = (hue_lo <= res.median_hue <= hue_hi) or res.is_lcc_chart
+                    in_band = hue_is_healthy(res.median_hue, lcc_bands()) or res.is_lcc_chart
                     self.live_hue = res.median_hue
                     self.live_panel = "4-Panel LCC" if res.is_lcc_chart else res.panel
                     self.live_in_band = in_band
@@ -977,15 +983,41 @@ class ValidationInput(BaseModel):
 
 
 class StandardsInput(BaseModel):
+    """Legacy one-shot payload: current variety's ranges plus rover settings."""
     hue_lo: int
     hue_hi: int
-    height_lo: int
-    height_hi: int
-    pole: float = 1.2
+    height_lo: float
+    height_hi: float
+    pole: float = 0.5
+    camera_distance: float | None = None
     gps_n: int
     tilt: int
     auto_drive_s: int
     sec_per_meter: float = 3.0
+
+
+class VarietyInput(BaseModel):
+    name: str
+    # Leaf Color Chart bands: {"2": [lo, hi], "3": [...], "4": [...], "5": [...]}.
+    panels: dict[str, list[float]] | None = None
+    # Older clients send only the healthy band (Panel 4).
+    hue_lo: int | None = None
+    hue_hi: int | None = None
+    height_lo: float | None = None
+    height_hi: float | None = None
+    p5_healthy: bool | None = None      # Panel 5 (dark green) also counts as healthy
+    color_weight: int | None = None     # leaf colour's share of the Health Index, %
+
+
+class RoverSettingsInput(BaseModel):
+    pole: float | None = None             # camera height above ground, m
+    camera_distance: float | None = None  # camera to crop row, m
+    camera_tilt: float | None = None      # camera's fixed downward tilt, degrees
+    crop_offset: float | None = None      # plant base below the rover's ground, m
+    gps_n: int | None = None
+    tilt: int | None = None
+    auto_drive_s: int | None = None
+    sec_per_meter: float | None = None
 
 
 class AutoSurveyRequest(BaseModel):
@@ -994,7 +1026,58 @@ class AutoSurveyRequest(BaseModel):
     side: str = "left"   # which side of the rover the crop rows are on
 
 
-def _evaluate_and_persist_frame(img_bgr: np.ndarray) -> dict:
+# A height reading needs the rover this close to level: tilting the camera by
+# 1 degree moves the reading by about 1.7 cm per metre of distance to the crop.
+HEIGHT_MAX_TILT_DEG = 3.0
+
+
+def _measure_height(mask: np.ndarray, live: bool) -> HeightResult:
+    """Plant height from the leaf mask, using the camera setup on the Standards tab.
+
+    `live` is True for photos the rover camera just took, so the rover's tilt
+    at that moment applies. Uploaded photos are assumed to come from the same
+    camera setup.
+    """
+    # The rover camera knows its own field of view; uploads assume the default module.
+    vfov = (hub.camera.vfov_deg if live else None) or CAMERA_VFOV_DEG
+    est = estimate_canopy_height(mask, float(STANDARDS["pole"]),
+                                 float(STANDARDS["camera_distance"]), vfov_deg=vfov,
+                                 tilt_deg=float(STANDARDS.get("camera_tilt", 0.0)),
+                                 base_offset_m=float(STANDARDS.get("crop_offset", 0.0)))
+    if live and hub.imu_ok:
+        tilt = max(abs(hub.roll), abs(hub.pitch))
+        if tilt > HEIGHT_MAX_TILT_DEG and est.measured:
+            return dc_replace(
+                est, avg_cm=None, min_cm=None, max_cm=None,
+                reason=f"Rover tilted {tilt:.1f}°; height needs it within {HEIGHT_MAX_TILT_DEG:g}° of level.",
+            )
+    return est
+
+
+def _measurement_fields(result, height: HeightResult) -> dict:
+    """Record fields beyond the leaf colour: DGCI and, when measured, height."""
+    fields = {"dgci": result.dgci}
+    if height.measured:
+        fields.update(avg_height=height.avg_cm, min_height=height.min_cm, max_height=height.max_cm)
+    return fields
+
+
+def _height_payload(height: HeightResult) -> dict:
+    return {
+        "measured": height.measured,
+        "avg_cm": height.avg_cm, "min_cm": height.min_cm, "max_cm": height.max_cm,
+        "window_cm": list(height.window_cm),
+        "reason": height.reason,
+    }
+
+
+def _height_summary(height: HeightResult) -> str:
+    if height.measured:
+        return f"Height {height.avg_cm:.0f} cm ({height.min_cm:.0f}-{height.max_cm:.0f})"
+    return f"Height not measured: {height.reason}"
+
+
+def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False) -> dict:
     orig_url = _frame_to_data_url(img_bgr)
     try:
         result = evaluate(img_bgr)
@@ -1042,15 +1125,27 @@ def _evaluate_and_persist_frame(img_bgr: np.ndarray) -> dict:
         "segmentation_v_min": 12,
         "gps": gps_str,
     }
+    height = _measure_height(result.mask, live)
+    rec_dict.update(_measurement_fields(result, height))
     record_id = database.insert_record(rec_dict)
     saved_file = rec_dict.get("saved_file_path") or f"farm_captures/capture_{record_id}.jpg"
+    # The verdict above came from the current standard; say which one.
+    variety = rec_dict.get("variety_name") or STANDARDS["variety"]
+    lo, hi = healthy_hue_span(lcc_bands())
+    summary = (f"{summary} · {_height_summary(height)} · "
+               f"Health Index {rec_dict['health_index']:.0f}% · vs {variety}")
 
     return {
         "record_id": record_id,
-        "status": result.status,
+        "variety": variety,
+        "healthy_hue": [lo, hi],
+        "status": rec_dict["status_final"],
+        "health_index": rec_dict["health_index"],
         "panel": result.panel,
         "tone": result.tone,
         "median_hue": result.median_hue,
+        "dgci": round(result.dgci, 3),
+        "height": _height_payload(height),
         "coverage_pct": result.coverage_pct,
         "lab_l": result.lab_l,
         "lab_a": result.lab_a,
@@ -1285,7 +1380,7 @@ def evaluate_pending():
         frame = _pending_still
     if frame is None:
         return {"error": "No captured photo to evaluate. Press Capture first."}
-    res = _evaluate_and_persist_frame(frame)
+    res = _evaluate_and_persist_frame(frame, live=True)
     if "error" not in res:
         with _pending_lock:
             _pending_still = None
@@ -1298,7 +1393,7 @@ def capture_live():
     frame = hub.camera.capture_still()
     if frame is None:
         return {"ok": False, "error": "No live camera frame available. Upload or select a sample photo."}
-    res = _evaluate_and_persist_frame(frame)
+    res = _evaluate_and_persist_frame(frame, live=True)
     if isinstance(res, dict):
         res["ok"] = "error" not in res
     return res
@@ -1329,6 +1424,7 @@ def get_records(
                 "variant": r["variant"],
                 "gps": r["gps"],
                 "avg_height": float(r["avg_height"]),
+                "height_measured": r["height_report"] != database.HEIGHT_NOT_MEASURED,
                 "avg_hue": float(r["avg_hue"]),
                 "height_report": r["height_report"],
                 "leaf_report": r["leaf_report"],
@@ -1336,6 +1432,10 @@ def get_records(
                 "lab_l": r.get("lab_l"),
                 "lab_a": r.get("lab_a"),
                 "lab_b": r.get("lab_b"),
+                "min_height": r.get("min_height"),
+                "max_height": r.get("max_height"),
+                "dgci": r.get("dgci"),
+                "health_index": r.get("health_index"),
             }
         )
     return {
@@ -1371,12 +1471,16 @@ def export_records_csv():
             "variant",
             "gps",
             "avg_height_cm",
+            "min_height_cm",
+            "max_height_cm",
             "median_hue",
+            "dgci",
             "lab_l",
             "lab_a",
             "lab_b",
             "leaf_report",
             "height_report",
+            "health_index",
             "status",
         ]
     )
@@ -1388,13 +1492,18 @@ def export_records_csv():
                 r["plot"],
                 r["variant"],
                 r["gps"],
-                r["avg_height"],
+                # Blank rather than the 100 cm placeholder when nothing measured it.
+                "" if r["height_report"] == database.HEIGHT_NOT_MEASURED else r["avg_height"],
+                "" if r.get("min_height") is None else r["min_height"],
+                "" if r.get("max_height") is None else r["max_height"],
                 r["avg_hue"],
+                "" if r.get("dgci") is None else round(r["dgci"], 4),
                 r.get("lab_l"),
                 r.get("lab_a"),
                 r.get("lab_b"),
                 r["leaf_report"],
                 r["height_report"],
+                "" if r.get("health_index") is None else r["health_index"],
                 r["status"],
             ]
         )
@@ -1484,37 +1593,177 @@ def export_validation_csv():
     )
 
 
-@app.get("/api/standards")
-def get_standards():
+def _bad_request(exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=400, content={"ok": False, "error": str(exc)})
+
+
+def _standards_payload() -> dict:
+    current = database.get_current_variety()
     return {
         "variety": STANDARDS["variety"],
+        "variety_id": current["id"] if current else None,
         "hue": list(STANDARDS["hue"]),
+        "panels": {str(n): list(b) for n, b in lcc_bands().items()},
+        "p5_healthy": bool(STANDARDS.get("p5_healthy", True)),
+        "color_weight": int(STANDARDS.get("color_weight", database.DEFAULT_COLOR_WEIGHT)),
         "height": list(STANDARDS["height"]),
-        "pole": STANDARDS["pole"],
-        "gps_n": STANDARDS["gps_n"],
-        "tilt": STANDARDS["tilt"],
-        "auto_drive_s": STANDARDS.get("auto_drive_s", 5),
-        "sec_per_meter": STANDARDS.get("sec_per_meter", 3.0),
+        **database.get_rover_settings(),
     }
+
+
+@app.get("/api/standards")
+def get_standards():
+    """The current standard (what evaluation uses) plus rover-wide settings."""
+    return _standards_payload()
+
+
+def _panels_from(req_panels, hue_lo, hue_hi, base: dict | None) -> dict | None:
+    """Panels to save: the full set if sent, else `base` with only Panel 4
+    replaced (older clients), else None to keep what is stored."""
+    if req_panels:
+        return {int(k): v for k, v in req_panels.items()}
+    if hue_lo is not None and hue_hi is not None:
+        if base:
+            out = {int(k): v for k, v in base.items()}
+            out[4] = [hue_lo, hue_hi]
+            return out
+        return default_lcc_panels(hue_lo, hue_hi)
+    return None
 
 
 @app.post("/api/standards")
 def update_standards(req: StandardsInput):
-    lo, hi = min(req.hue_lo, req.hue_hi), max(req.hue_lo, req.hue_hi)
-    h_lo, h_hi = min(req.height_lo, req.height_hi), max(req.height_lo, req.height_hi)
-    STANDARDS["hue"] = (lo, hi)
-    STANDARDS["height"] = (h_lo, h_hi)
-    STANDARDS["pole"] = round(max(0.3, min(3.0, float(req.pole))), 2)
-    STANDARDS["gps_n"] = max(1, min(30, req.gps_n))
-    STANDARDS["tilt"] = max(1, min(45, req.tilt))
-    STANDARDS["auto_drive_s"] = max(1, min(60, req.auto_drive_s))
-    STANDARDS["sec_per_meter"] = max(0.5, min(30.0, float(req.sec_per_meter)))
-    hub.auto_interval_s = STANDARDS["auto_drive_s"]
+    """Legacy endpoint: update the current variety's healthy band and the rover settings."""
+    current = database.get_current_variety()
     try:
-        database.recompute_all_statuses()
-    except Exception:
-        pass
-    return get_standards()
+        if current is not None:
+            database.update_variety(
+                current["id"], current["name"],
+                _panels_from(None, req.hue_lo, req.hue_hi, current["bands"]),
+                req.height_lo, req.height_hi)
+        database.save_rover_settings(req.model_dump(exclude={"hue_lo", "hue_hi",
+                                                             "height_lo", "height_hi"}))
+    except ValueError as exc:
+        return _bad_request(exc)
+    hub.auto_interval_s = STANDARDS["auto_drive_s"]
+    return _standards_payload()
+
+
+# ---------------------------------------------------------------- varieties
+@app.get("/api/varieties")
+def list_varieties():
+    current = database.get_current_variety()
+    return {
+        "varieties": database.list_varieties(),
+        "current_id": current["id"] if current else None,
+        "limits": {
+            "hue": [database.HUE_MIN, database.HUE_MAX],
+            "height": [database.HEIGHT_MIN, database.HEIGHT_MAX],
+            "name_max": database.VARIETY_NAME_MAX,
+        },
+    }
+
+
+@app.post("/api/varieties")
+def create_variety(req: VarietyInput):
+    """Add a variety. Anything left out is copied from the current standard."""
+    try:
+        panels = _panels_from(req.panels, req.hue_lo, req.hue_hi, None) or lcc_bands()
+        v = database.create_variety(
+            req.name,
+            panels,
+            req.height_lo if req.height_lo is not None else STANDARDS["height"][0],
+            req.height_hi if req.height_hi is not None else STANDARDS["height"][1],
+            req.p5_healthy if req.p5_healthy is not None else STANDARDS.get("p5_healthy", True),
+            req.color_weight if req.color_weight is not None
+            else STANDARDS.get("color_weight", database.DEFAULT_COLOR_WEIGHT),
+        )
+    except ValueError as exc:
+        return _bad_request(exc)
+    return {"ok": True, "variety": v}
+
+
+@app.put("/api/varieties/{variety_id}")
+def update_variety(variety_id: int, req: VarietyInput):
+    """Rename and/or save a variety's ranges. Re-judges that variety's records."""
+    existing = database.get_variety(variety_id)
+    if existing is None:
+        return JSONResponse(status_code=404, content={"ok": False, "error": "That variety no longer exists."})
+    try:
+        v = database.update_variety(
+            variety_id,
+            req.name,
+            _panels_from(req.panels, req.hue_lo, req.hue_hi, existing["panels"]),
+            req.height_lo,
+            req.height_hi,
+            req.p5_healthy,
+            req.color_weight,
+        )
+    except ValueError as exc:
+        return _bad_request(exc)
+    return {"ok": True, "variety": v, "standards": _standards_payload()}
+
+
+@app.post("/api/lcc_calibration")
+async def lcc_calibration(file: UploadFile | None = File(None)):
+    """Suggest LCC hue bands from a photo of the physical Leaf Color Chart.
+
+    Uses the uploaded photo, or a still from the rover camera when none is
+    sent. Nothing is saved: the Standards tab fills the bands in for review.
+    """
+    if file is not None:
+        img = cv2.imdecode(np.frombuffer(await file.read(), dtype=np.uint8), cv2.IMREAD_COLOR)
+        if img is None:
+            return _bad_request(ValueError("Could not read that image file."))
+    else:
+        img = hub.camera.capture_still()
+        if img is None:
+            return _bad_request(ValueError("No camera frame. Connect the camera or choose a photo."))
+    try:
+        result = calibrate_lcc(img, lcc_bands())
+    except LccCalibrationError as exc:
+        return _bad_request(exc)
+    return {"ok": True, **result,
+            "colour_locked": bool(file is None and hub.camera.colour_locked)}
+
+
+@app.post("/api/varieties/{variety_id}/current")
+def set_current_variety(variety_id: int):
+    """Make this variety the standard every new evaluation is judged against."""
+    try:
+        v = database.set_current_variety(variety_id)
+    except ValueError as exc:
+        return _bad_request(exc)
+    return {"ok": True, "variety": v, "standards": _standards_payload()}
+
+
+@app.delete("/api/varieties/{variety_id}")
+def delete_variety(variety_id: int):
+    try:
+        database.delete_variety(variety_id)
+    except ValueError as exc:
+        return _bad_request(exc)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------ rover settings
+@app.get("/api/rover_settings")
+def get_rover_settings():
+    # camera_vfov is read-only: the fitted camera's vertical field of view, for
+    # the Standards tab's "Measurable height" readout.
+    return {**database.get_rover_settings(),
+            "camera_vfov": hub.camera.vfov_deg or CAMERA_VFOV_DEG}
+
+
+@app.post("/api/rover_settings")
+def save_rover_settings(req: RoverSettingsInput):
+    """Camera height, camera-to-crop distance and rover limits. Shared by all varieties."""
+    try:
+        out = database.save_rover_settings(req.model_dump())
+    except ValueError as exc:
+        return _bad_request(exc)
+    hub.auto_interval_s = STANDARDS["auto_drive_s"]
+    return {"ok": True, "settings": out}
 
 
 @app.get("/api/manuals/download.pdf")
