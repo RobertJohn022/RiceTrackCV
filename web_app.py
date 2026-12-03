@@ -20,7 +20,8 @@ from typing import Any
 import cv2
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import numpy as np
 import uvicorn
@@ -389,6 +390,7 @@ class WebHardwareHub:
                 "leaf_report": res.tone,
                 "image": encode_thumbnail(frame),
                 "raw_bgr": frame,
+                "seg_bgr": overlay_mask(frame, res.mask),
                 "lab_l": res.lab_l,
                 "lab_a": res.lab_a,
                 "lab_b": res.lab_b,
@@ -943,6 +945,8 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="RiceTrack Web Application", version="1.0.0", lifespan=lifespan)
+# Leaflet (map library) is served from here so the map works without internet.
+app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 app.add_middleware(
     CORSMiddleware,
@@ -1399,6 +1403,50 @@ def capture_live():
     return res
 
 
+# ---------------------------------------------------------------------------
+# Field map
+# ---------------------------------------------------------------------------
+# The rover's route along the PhilRice air strip (start, end), drawn on the map.
+ROVER_PATH = [[15.671480, 120.894465], [15.671213, 120.896185]]
+
+
+class PlotInput(BaseModel):
+    name: str
+    corners: list[list[float]]          # [[lat, lon], ...], at least 3
+    variety_id: int | None = None
+
+
+@app.get("/api/map")
+def get_map(date: str | None = None):
+    """Plots with their status on one inspection day (newest day by default)."""
+    data = database.map_overview(date)
+    data["path"] = ROVER_PATH
+    data["varieties"] = [{"id": v["id"], "name": v["name"]} for v in database.list_varieties()]
+    return data
+
+
+@app.post("/api/plots")
+def create_plot(req: PlotInput):
+    try:
+        return {"ok": True, "plot": database.save_plot(None, req.name, req.corners, req.variety_id)}
+    except ValueError as exc:
+        return _bad_request(exc)
+
+
+@app.put("/api/plots/{plot_id}")
+def update_plot(plot_id: int, req: PlotInput):
+    try:
+        return {"ok": True, "plot": database.save_plot(plot_id, req.name, req.corners, req.variety_id)}
+    except ValueError as exc:
+        return _bad_request(exc)
+
+
+@app.delete("/api/plots/{plot_id}")
+def remove_plot(plot_id: int):
+    database.delete_plot(plot_id)
+    return {"ok": True}
+
+
 @app.get("/api/auto_path")
 def get_auto_path():
     return {"path": database.fetch_auto_drive_path(limit=50)}
@@ -1436,6 +1484,13 @@ def get_records(
                 "max_height": r.get("max_height"),
                 "dgci": r.get("dgci"),
                 "health_index": r.get("health_index"),
+                "plot_id": r.get("plot_id"),
+                "variety_id": r.get("variety_id"),
+                "manual": bool(r.get("manual")),
+                "height_manual": bool(r.get("height_manual")),
+                # Where the image files are on the computer running RiceTrack
+                "file_path": r.get("file_path") if database.record_file(r.get("file_path")) else None,
+                "seg_path": r.get("seg_path") if database.record_file(r.get("seg_path")) else None,
             }
         )
     return {
@@ -1446,14 +1501,57 @@ def get_records(
             "variants": database.distinct("variant"),
             "statuses": database.distinct("status"),
         },
+        # Choices for the edit form
+        "plot_choices": [{"id": p["id"], "name": p["name"], "variety_id": p["variety_id"]}
+                         for p in database.list_plots()],
+        "variety_choices": [{"id": v["id"], "name": v["name"]} for v in database.list_varieties()],
+        "captures_folder": str(database.CAPTURES_DIR),
     }
 
 
+class RecordEdit(BaseModel):
+    plot: str = "auto"            # "auto", "none" or a plot id
+    variety_id: int
+    gps: str = ""
+    height_cm: float | None = None    # None = not measured
+    keep_height: bool = False         # older pages don't send a height
+
+
+@app.put("/api/records/{record_id}")
+def edit_record(record_id: str, req: RecordEdit):
+    try:
+        height = "keep" if req.keep_height else req.height_cm
+        return {"ok": True, "record": _json_safe(database.update_record(
+            record_id, req.plot, req.variety_id, req.gps, height))}
+    except ValueError as exc:
+        return _bad_request(exc)
+
+
+@app.delete("/api/records/{record_id}")
+def remove_record(record_id: str):
+    database.delete_record(record_id)
+    return {"ok": True}
+
+
+def _json_safe(rec: dict) -> dict:
+    return {k: v for k, v in rec.items() if not isinstance(v, (bytes, memoryview))}
+
+
 @app.get("/api/records/{record_id}/image")
-def get_record_image(record_id: str):
+def get_record_image(record_id: str, kind: str = "thumb", download: bool = False):
+    """kind: "thumb" (small, from the database), "full" or "segmented" (files)."""
     with database._connect() as conn:
-        row = conn.execute("SELECT image FROM records WHERE id = ?", (record_id,)).fetchone()
-    if not row or not row["image"]:
+        row = conn.execute("SELECT image, file_path, seg_path FROM records WHERE id = ?",
+                           (record_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Record not found")
+    if kind in ("full", "segmented"):
+        path = database.record_file(row["file_path"] if kind == "full" else row["seg_path"])
+        if path is None:
+            raise HTTPException(status_code=404, detail="Image file not found")
+        return FileResponse(path, media_type="image/jpeg",
+                            filename=path.name if download else None)
+    if not row["image"]:
         raise HTTPException(status_code=404, detail="Image not found")
     return Response(content=bytes(row["image"]), media_type="image/jpeg")
 

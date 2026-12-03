@@ -708,15 +708,41 @@
     .drawer-inner { display: flex; flex-direction: column; height: 100%; padding: 16px 12px; gap: 8px; }
 
     /* Field map */
-    .map-canvas-wrap {
-      flex: 1;
-      min-height: 380px;
-      background: #0e1511;
-      border-radius: 14px;
-      position: relative;
-      overflow: hidden;
+    .map-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .map-count { font-size: 12px; color: var(--muted); font-weight: 600; }
+    .map-body { flex: 1; display: flex; gap: 12px; min-height: 420px; }
+    .map-box { flex: 1; min-height: 420px; border-radius: 12px; background: #1f2421; }
+    .map-panel { width: 300px; flex-shrink: 0; gap: 8px; overflow-y: auto; }
+    .map-panel[hidden], #plotDetails[hidden], #plotForm[hidden] { display: none !important; }
+    #plotDetails, #plotForm { display: flex; flex-direction: column; gap: 8px; }
+    .map-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .map-panel-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+    .map-panel-actions .grow { flex: 1; }
+    .map-panel input[type="text"], .map-panel select, .map-panel textarea {
+      width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
+      border-radius: 8px; padding: 7px 9px; font: inherit;
     }
-    #fieldMapCanvas { width: 100%; height: 100%; display: block; cursor: pointer; }
+    .map-panel textarea { resize: vertical; font-family: ui-monospace, monospace; font-size: 12px; }
+    .map-sub { font-size: 13px; font-weight: 700; margin: 8px 0 0; }
+    .map-captures { display: flex; flex-direction: column; gap: 4px; }
+    .map-capture {
+      display: flex; justify-content: space-between; gap: 8px; padding: 6px 8px; font-size: 12px;
+      background: var(--bg); border: 1px solid var(--line); border-radius: 8px; color: var(--text);
+      cursor: pointer; text-align: left;
+    }
+    .map-capture:hover { border-color: var(--muted); }
+    .map-legend { display: flex; gap: 18px; font-size: 12px; color: var(--muted); font-weight: 600; flex-wrap: wrap; }
+    .legend-pin { background: #3fb950; box-shadow: 0 0 0 2px #ffffff; }
+    .legend-line { display: inline-block; width: 18px; border-top: 2px dashed #58a6ff; margin-right: 5px; vertical-align: 3px; }
+    .ok-text { color: var(--good); }
+    .bad-text { color: var(--red-text); }
+    /* plot labels on the map */
+    .leaflet-tooltip.plot-label {
+      background: rgba(13, 17, 15, 0.85); color: #f0efec; border: none; box-shadow: none;
+      font-size: 11px; line-height: 1.35; padding: 3px 6px; border-radius: 6px;
+    }
+    .leaflet-tooltip.plot-label::before { display: none; }
+    .hide-plot-labels .leaflet-tooltip.plot-label { display: none; }
 
     /* Records */
     .records-list { display: flex; flex-direction: column; max-height: 62vh; overflow-y: auto; }
@@ -744,6 +770,18 @@
       flex-wrap: wrap;
     }
     .rec-item.expanded .rec-detail { display: flex; }
+    .rec-actions { flex-basis: 100%; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+    .rec-actions .grow { flex: 1; }
+    .rec-path { flex-basis: 100%; font-size: 11px; color: var(--muted); word-break: break-all; }
+    .rec-edit { flex-basis: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .rec-edit[hidden] { display: none; }
+    .rec-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
+    .rec-edit select, .rec-edit input {
+      background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+      padding: 7px 9px; font: inherit;
+    }
+    .rec-edit .rec-actions { grid-column: 1 / -1; }
+    @media (max-width: 700px) { .rec-edit { grid-template-columns: 1fr; } }
     .rec-thumb {
       width: 130px;
       height: 96px;
@@ -885,6 +923,8 @@
       .sidebar { display: none; }
       .mobile-header { display: flex; }
       .control-grid, .standards-grid { grid-template-columns: 1fr; }
+      .map-body { flex-direction: column; }
+      .map-panel { width: auto; }
       .metrics-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .rec-header, .rec-summary { grid-template-columns: 72px 1fr 80px; }
       .rec-header > :nth-child(n+4), .rec-summary > :nth-child(n+4) { display: none; }
@@ -1323,23 +1363,72 @@
     </section>
 
     <!-- TAB 2: FIELD MAP -->
+    <!-- Field map: plots coloured by their latest inspection on the chosen day.
+         Click a plot for details. Plots are added and edited here too. -->
     <section class="tab-pane" id="tab-map">
-      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <span class="chip gray">Session: PhilRice plots</span>
-        <span class="chip gray">All statuses</span>
+      <div class="map-toolbar">
+        <select id="mapDateFilter" aria-label="Inspection date" onchange="loadFieldMap()"></select>
+        <span class="map-count" id="mapSummary"></span>
         <div style="flex:1;"></div>
-        <span class="chip gray" id="mapPathChip">Auto path: 0 cycles</span>
+        <button type="button" class="btn" id="mapAddPlotBtn" onclick="openPlotForm(null)">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Add plot</span>
+        </button>
       </div>
 
-      <div class="map-canvas-wrap">
-        <canvas id="fieldMapCanvas"></canvas>
+      <div class="map-body">
+        <div id="fieldMap" class="map-box" role="application" aria-label="Field map"></div>
+
+        <aside class="card map-panel" id="mapPanel" hidden>
+          <!-- Plot details -->
+          <div id="plotDetails" hidden>
+            <div class="map-panel-head">
+              <h2 class="std-title" id="pdName">Plot</h2>
+              <button type="button" class="btn small" aria-label="Close" onclick="closeMapPanel()">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+            <div class="kv-row"><span class="kv-label">Variety</span><span class="kv-val" id="pdVariety">—</span></div>
+            <div class="kv-row"><span class="kv-label">Captured</span><span class="kv-val" id="pdTime">—</span></div>
+            <div class="kv-row"><span class="kv-label">Leaf color</span><span class="kv-val" id="pdColor">—</span></div>
+            <div class="kv-row"><span class="kv-label">Height</span><span class="kv-val" id="pdHeight">—</span></div>
+            <div class="kv-row"><span class="kv-label">Status</span><span class="kv-val" id="pdStatus">—</span></div>
+            <h3 class="map-sub" id="pdCapturesTitle">Captures</h3>
+            <div class="map-captures" id="pdCaptures"></div>
+            <div class="map-panel-actions">
+              <button type="button" class="btn small" onclick="openPlotForm(mapState.selectedId)">Edit plot</button>
+              <button type="button" class="btn small" onclick="deleteSelectedPlot()">Delete plot</button>
+            </div>
+          </div>
+
+          <!-- Add / edit a plot -->
+          <div id="plotForm" hidden>
+            <div class="map-panel-head">
+              <h2 class="std-title" id="pfTitle">Add plot</h2>
+            </div>
+            <label class="variety-label" for="pfName">Name</label>
+            <input type="text" id="pfName" maxlength="30" autocomplete="off" placeholder="e.g. Plot 2" />
+            <label class="variety-label" for="pfVariety">Rice variety</label>
+            <select id="pfVariety"></select>
+            <label class="variety-label" for="pfCorners">Corners (lat, lon), or click the map</label>
+            <textarea id="pfCorners" rows="5" placeholder="15.671253, 120.894869" oninput="drawDraftPlot()"></textarea>
+            <div class="survey-error" id="pfError" style="display:none;" role="alert"></div>
+            <div class="map-panel-actions">
+              <button type="button" class="btn small" onclick="undoCorner()">Undo corner</button>
+              <span class="grow"></span>
+              <button type="button" class="btn small" onclick="closeMapPanel()">Cancel</button>
+              <button type="button" class="btn primary small" onclick="savePlotForm()">Save</button>
+            </div>
+          </div>
+        </aside>
       </div>
 
-      <div style="display:flex; gap:18px; font-size:12px; color:var(--muted); font-weight:600; flex-wrap:wrap;">
-        <span><i class="legend-dot" style="background:var(--good);"></i>Healthy (3)</span>
-        <span><i class="legend-dot" style="background:var(--red-pin);"></i>Needs inspection (2)</span>
-        <span><i class="legend-dot" style="background:var(--blue);"></i>Auto train GPS path</span>
-        <span>Click a pin, then its popup, to open the record</span>
+      <div class="map-legend">
+        <span><i class="legend-dot" style="background:#3fb950;"></i>Healthy</span>
+        <span><i class="legend-dot" style="background:#f85149;"></i>Needs inspection</span>
+        <span><i class="legend-dot" style="background:#8b949e;"></i>No data</span>
+        <span><i class="legend-line"></i>Rover path</span>
+        <span><i class="legend-dot legend-pin"></i>Capture (where the rover was)</span>
       </div>
     </section>
 
@@ -1578,16 +1667,8 @@
       autoIntervalS: 5,
       standards: { hue: [48, 75], height: [98, 101], gps_n: 5, tilt: 15, auto_drive_s: 5 },
       autoPath: [],
-      selectedMapPin: "A-02-06"
     };
 
-    const MAP_PINS = [
-      { id: "A-01-03", x: 0.145, y: 0.79, bad: false, r: 6.0, acc: 1.6, when: "10:12 AM", detail: "Plot A-01 · 99.4 cm · hue 50 · healthy green" },
-      { id: "A-03-01", x: 0.310, y: 0.79, bad: false, r: 6.0, acc: 1.9, when: "10:31 AM", detail: "Plot A-02 · 99.9 cm · hue 49 · healthy green" },
-      { id: "A-03-02", x: 0.485, y: 0.79, bad: false, r: 6.0, acc: 1.4, when: "10:44 AM", detail: "Plot A-02 · 98.7 cm · hue 55 · healthy green" },
-      { id: "A-02-02", x: 0.665, y: 0.79, bad: true,  r: 6.0, acc: 2.1, when: "10:59 AM", detail: "Plot A-03 · 100.1 cm · hue 43 · light green" },
-      { id: "A-02-06", x: 0.840, y: 0.79, bad: true,  r: 9.0, acc: 1.8, when: "11:53 AM", detail: "Plot A-04 · 96.2 cm · hue 42 · maturing panicles" }
-    ];
 
     let uiPrefs = {
       contrast: localStorage.getItem("rt_contrast") || "normal",
@@ -1929,7 +2010,7 @@
       if (mobTitle) mobTitle.textContent = "· " + titleText;
 
       if (tabName === "map") {
-        refreshFieldMapData();
+        loadFieldMap();
       } else if (tabName === "records") {
         loadRecords();
       } else if (tabName === "validation") {
@@ -1962,11 +2043,6 @@
       setInterval(pollTelemetry, 500);
       pollTelemetry();
 
-      window.addEventListener("resize", () => {
-        if (state.activeTab === "map") drawFieldMap();
-      });
-
-      setupMapInteraction();
       setupKeyboardShortcuts();
     }
 
@@ -2749,242 +2825,331 @@
       announceStatus(`Saved as ${data.record_id}. Status: ${data.status}`);
     }
 
-    /* FIELD MAP */
-    async function refreshFieldMapData() {
+    /* FIELD MAP
+       Uses Leaflet (static/leaflet). The plots are drawn from their corner
+       coordinates and coloured by their newest capture on the chosen day.
+       The satellite / street background needs internet; without it the
+       plots and the rover path still show on a plain background. */
+    const MAP_COLORS = { "Healthy": "#3fb950", "Needs Inspection": "#f85149", "No data": "#8b949e" };
+    // Plot labels show from zoom 21 in: where the map's scale bar reads 5 m.
+    const LABEL_MIN_ZOOM = 21;
+    const mapState = {
+      map: null,
+      plotLayer: null,
+      pinLayer: null,
+      draftLayer: null,
+      data: null,          // last /api/map response
+      selectedId: null,    // plot shown in the details panel
+      editingId: null,     // plot in the form (null = new plot)
+      formOpen: false,
+      fitted: false,
+    };
+
+    function setupLeafletMap() {
+      if (mapState.map || typeof L === "undefined") return;
+      const map = L.map("fieldMap", { zoomControl: true, maxZoom: 22 });
+      // Esri has imagery of the PhilRice field up to zoom 18 only (checked with
+      // its tilemap service); asking for 19+ returns "Map data not yet available".
+      // Past 18, Leaflet enlarges the zoom-18 tiles instead.
+      const satellite = L.tileLayer(
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        { maxNativeZoom: 18, maxZoom: 22, attribution: "Tiles &copy; Esri" });
+      const streets = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        { maxNativeZoom: 19, maxZoom: 22, attribution: "&copy; OpenStreetMap contributors" });
+      satellite.addTo(map);
+      L.control.layers({ "Satellite": satellite, "Streets": streets }, null, { position: "topright" }).addTo(map);
+      L.control.scale({ imperial: false }).addTo(map);
+      mapState.plotLayer = L.layerGroup().addTo(map);
+      mapState.pinLayer = L.layerGroup().addTo(map);      // on top of the plots
+      mapState.draftLayer = L.layerGroup().addTo(map);
+      map.on("click", onMapClick);
+      // Plots are only ~8 x 12 m, so their labels would pile up when zoomed out.
+      map.on("zoomend", () => {
+        map.getContainer().classList.toggle("hide-plot-labels", map.getZoom() < LABEL_MIN_ZOOM);
+      });
+      map.setView([15.67135, 120.8953], 18);
+      mapState.map = map;
+    }
+
+    async function loadFieldMap() {
+      setupLeafletMap();
+      if (mapState.map) setTimeout(() => mapState.map.invalidateSize(), 50);   // tab was hidden
+      const sel = document.getElementById("mapDateFilter");
+      const qs = sel && sel.value ? "?date=" + encodeURIComponent(sel.value) : "";
       try {
-        const res = await fetch("/api/auto_path");
-        const data = await res.json();
-        state.autoPath = data.path || [];
-        document.getElementById("mapPathChip").textContent = `Auto path: ${state.autoPath.length} cycles`;
-      } catch (e) {}
-      drawFieldMap();
+        const res = await fetch("/api/map" + qs);
+        mapState.data = await res.json();
+      } catch (err) {
+        setVal("mapSummary", "Could not load the map data.");
+        return;
+      }
+      fillMapDates();
+      drawPlots();
+      if (mapState.selectedId !== null && !mapState.formOpen) showPlotDetails(mapState.selectedId);
     }
 
-    function drawFieldMap() {
-      const canvas = document.getElementById("fieldMapCanvas");
-      if (!canvas) return;
-      const rect = canvas.parentElement.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      const ctx = canvas.getContext("2d");
-      ctx.scale(dpr, dpr);
-      const w = rect.width;
-      const h = rect.height;
-
-      ctx.fillStyle = "#0e1511";
-      ctx.fillRect(0, 0, w, h);
-
-      const plots = [
-        { name: "PLOT A-01 · NSIC Rc 222", x: 0.025 * w, y: 0.06 * h, pw: 0.220 * w, ph: 0.58 * h, bad: false },
-        { name: "PLOT A-02 · NSIC Rc 222", x: 0.265 * w, y: 0.06 * h, pw: 0.220 * w, ph: 0.58 * h, bad: false },
-        { name: "PLOT A-03 · NSIC Rc 222", x: 0.515 * w, y: 0.06 * h, pw: 0.220 * w, ph: 0.58 * h, bad: true },
-        { name: "PLOT A-04 · NSIC Rc 222", x: 0.755 * w, y: 0.06 * h, pw: 0.220 * w, ph: 0.58 * h, bad: true }
-      ];
-
-      plots.forEach(pl => {
-        ctx.fillStyle = pl.bad ? "#1c2414" : "#13261a";
-        ctx.strokeStyle = pl.bad ? "#6e521b" : "#245233";
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.roundRect(pl.x, pl.y, pl.pw, pl.ph, 8);
-        ctx.fill();
-        ctx.stroke();
-
-        // Crop rows
-        ctx.strokeStyle = pl.bad ? "#33381d" : "#243b2a";
-        ctx.lineWidth = 1;
-        for (let r = 1; r < 6; r++) {
-          const rx = pl.x + pl.pw * (r / 6.0);
-          ctx.beginPath();
-          ctx.moveTo(rx, pl.y + 30);
-          ctx.lineTo(rx, pl.y + pl.ph - 8);
-          ctx.stroke();
-        }
-
-        // Rc222 placard
-        const sw = 38, sh = 16;
-        const sx = pl.x + pl.pw / 2 - sw / 2;
-        const sy = pl.y + pl.ph * 0.52;
-        ctx.fillStyle = "#e8f0ec";
-        ctx.beginPath();
-        ctx.roundRect(sx, sy, sw, sh, 3);
-        ctx.fill();
-        ctx.fillStyle = "#111814";
-        ctx.font = "bold 9px Inter, sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("Rc222", sx + sw / 2, sy + 11);
-
-        ctx.fillStyle = pl.bad ? "#e3b341" : "#3fb950";
-        ctx.font = "bold 11px Inter, sans-serif";
-        ctx.textAlign = "left";
-        ctx.fillText(pl.name, pl.x + 10, pl.y + 20);
-      });
-
-      // Rat barrier fence
-      const by = 0.675 * h;
-      ctx.strokeStyle = "#9fb1a6";
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(0.025 * w, by);
-      ctx.lineTo(0.975 * w, by);
-      ctx.stroke();
-
-      for (let i = 0; i < 15; i++) {
-        const bx = w * (0.03 + i * (0.94 / 14.0));
-        ctx.beginPath();
-        ctx.moveTo(bx, by - 6);
-        ctx.lineTo(bx, by + 5);
-        ctx.stroke();
+    function fillMapDates() {
+      const sel = document.getElementById("mapDateFilter");
+      const d = mapState.data;
+      sel.innerHTML = "";
+      if (!d.dates.length) {
+        sel.innerHTML = "<option value=''>No inspections yet</option>";
+        sel.disabled = true;
+      } else {
+        sel.disabled = false;
+        d.dates.forEach(day => {
+          const opt = document.createElement("option");
+          opt.value = day;
+          opt.textContent = formatDay(day);
+          sel.appendChild(opt);
+        });
+        sel.value = d.date;
       }
-      ctx.fillStyle = "#8fa196";
-      ctx.font = "bold 10px Inter, sans-serif";
-      ctx.fillText("PERIMETER FENCE", 0.03 * w, by - 8);
+      const done = d.plots.filter(p => p.latest).length;
+      let text = `${done} of ${d.plots.length} plot${d.plots.length === 1 ? "" : "s"} inspected`;
+      if (d.unassigned) text += ` · ${d.unassigned} capture${d.unassigned === 1 ? "" : "s"} outside any plot`;
+      setVal("mapSummary", d.dates.length ? text : `${d.plots.length} plot${d.plots.length === 1 ? "" : "s"}`);
+    }
 
-      // Capture corridor
-      const dx = 0.025 * w, dy = 0.71 * h, dw = 0.95 * w, dh = 0.22 * h;
-      ctx.fillStyle = "#152019";
-      ctx.strokeStyle = "#26382d";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.roundRect(dx, dy, dw, dh, 10);
-      ctx.fill();
-      ctx.stroke();
+    function formatDay(day) {
+      const dt = new Date(day + "T00:00:00");
+      return dt.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    }
 
-      ctx.fillStyle = "#388bfd";
-      ctx.font = "bold 10px Inter, sans-serif";
-      ctx.fillText("CAPTURE CORRIDOR", dx + 12, dy + 18);
+    // Overall colour of a plot = its newest capture's verdict.
+    function plotStatus(p) {
+      if (!p.latest) return "No data";
+      return p.latest.status === "Healthy" ? "Healthy" : "Needs Inspection";
+    }
 
-      // Dashed travel line
-      ctx.setLineDash([6, 4]);
-      ctx.strokeStyle = "#385444";
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(w * 0.05, h * 0.79);
-      ctx.lineTo(w * 0.95, h * 0.79);
-      ctx.stroke();
-      ctx.setLineDash([]);
+    function drawPlots() {
+      if (!mapState.map) return;
+      const d = mapState.data;
+      mapState.plotLayer.clearLayers();
+      const bounds = [];
 
-      // Auto Train GPS Path
-      if (state.autoPath.length > 0) {
-        const n = state.autoPath.length;
-        const pts = state.autoPath.map((wp, idx) => {
-          const frac = n > 1 ? idx / (n - 1) : 0.5;
-          return { x: w * (0.08 + 0.84 * frac), y: h * 0.865, wp };
-        });
-        if (pts.length >= 2) {
-          ctx.strokeStyle = "#388bfd";
-          ctx.lineWidth = 2.2;
-          ctx.beginPath();
-          ctx.moveTo(pts[0].x, pts[0].y);
-          pts.slice(1).forEach(p => ctx.lineTo(p.x, p.y));
-          ctx.stroke();
-        }
-        pts.forEach((p, idx) => {
-          const isLast = idx === pts.length - 1;
-          ctx.fillStyle = isLast ? "#79c0ff" : "#388bfd";
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, isLast ? 5.5 : 3.8, 0, Math.PI * 2);
-          ctx.fill();
-        });
-        const last = state.autoPath[state.autoPath.length - 1];
-        ctx.fillStyle = "#79c0ff";
-        ctx.textAlign = "right";
-        ctx.fillText(
-          `AUTO TRAIN GPS PATH · ${n} cycles · Latest: ${last.gps || ""} (${(last.direction || "").toUpperCase()})`,
-          dx + dw - 14,
-          dy + 18
-        );
-        ctx.textAlign = "left";
+      if (d.path && d.path.length > 1) {
+        L.polyline(d.path, { color: "#58a6ff", weight: 3, dashArray: "6 6", interactive: false })
+          .addTo(mapState.plotLayer);
       }
 
-      // Pins
-      MAP_PINS.forEach(pin => {
-        const cx = pin.x * w, cy = pin.y * h;
-        const col = pin.bad ? "#f85149" : "#3fb950";
-
-        ctx.setLineDash([3, 3]);
-        ctx.strokeStyle = pin.bad ? "rgba(248,81,73,0.45)" : "rgba(63,185,80,0.45)";
-        ctx.beginPath();
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx - 22, 0.52 * h);
-        ctx.moveTo(cx, cy);
-        ctx.lineTo(cx + 22, 0.52 * h);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        ctx.fillStyle = pin.bad ? "rgba(248,81,73,0.22)" : "rgba(63,185,80,0.22)";
-        ctx.beginPath();
-        ctx.arc(cx, cy, pin.r + 5, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = col;
-        ctx.strokeStyle = "#0e1511";
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, pin.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+      d.plots.forEach(p => {
+        const st = plotStatus(p);
+        const color = MAP_COLORS[st];
+        const shape = L.polygon(p.corners, {
+          color: p.id === mapState.selectedId ? "#ffffff" : color,
+          weight: p.id === mapState.selectedId ? 3 : 2,
+          fillColor: color,
+          fillOpacity: 0.35,
+        });
+        const c = p.latest;
+        // "NSIC Rc 222 (Tubigan 18)" -> "NSIC Rc 222" to keep the label small
+        const variety = p.variety ? p.variety.split(" (")[0] : "No variety";
+        const label = `<b>${escapeHtml(p.name)}</b><br>${escapeHtml(variety)}` +
+          `<br>Color: ${c ? c.color : "No data"}<br>Height: ${c ? c.height : "No data"}`;
+        shape.bindTooltip(label, { permanent: true, direction: "center", className: "plot-label" });
+        shape.on("click", e => {
+          L.DomEvent.stopPropagation(e);
+          if (mapState.formOpen) { onMapClick(e); return; }   // adding corners
+          showPlotDetails(p.id);
+        });
+        shape.addTo(mapState.plotLayer);
+        p.corners.forEach(pt => bounds.push(pt));
       });
 
-      // Selected pin popup
-      const sel = MAP_PINS.find(p => p.id === state.selectedMapPin);
-      if (sel) {
-        const pw = 240, ph = 66;
-        const cx = sel.x * w, cy = sel.y * h;
-        const px = Math.min(Math.max(cx - pw * 0.6, 8), w - pw - 8);
-        const py = Math.max(8, cy - sel.r - 12 - ph);
-        sel._popup = { x: px, y: py, w: pw, h: ph };
+      // Capture pins: where the rover was for each photo of the day.
+      mapState.pinLayer.clearLayers();
+      (d.pins || []).forEach(pin => {
+        const ok = pin.status === "Healthy";
+        const dot = L.circleMarker([pin.lat, pin.lon], {
+          radius: 6, weight: 2, color: "#ffffff",
+          fillColor: ok ? MAP_COLORS["Healthy"] : MAP_COLORS["Needs Inspection"], fillOpacity: 1,
+        });
+        dot.bindTooltip(`${escapeHtml(pin.id)} · ${pin.time}<br>${escapeHtml(pin.plot)} · ` +
+                        `${ok ? "Healthy" : "Needs inspection"}`, { direction: "top" });
+        dot.on("click", e => {
+          L.DomEvent.stopPropagation(e);
+          if (mapState.formOpen) { onMapClick(e); return; }
+          const owner = d.plots.find(p => p.captures.some(c => c.id === pin.id));
+          if (owner) showPlotDetails(owner.id);
+          else { switchTab("records"); setTimeout(() => expandRecordById(pin.id), 400); }
+        });
+        dot.addTo(mapState.pinLayer);
+      });
 
-        ctx.fillStyle = "#131916";
-        ctx.strokeStyle = "#2d4236";
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.roundRect(px, py, pw, ph, 11);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = "#f3f6f4";
-        ctx.font = "bold 11px Inter, sans-serif";
-        ctx.fillText(`${sel.id} · ${sel.when}`, px + 12, py + 20);
-
-        ctx.fillStyle = "#8fa196";
-        ctx.font = "10px Inter, sans-serif";
-        ctx.fillText(sel.detail, px + 12, py + 36);
-
-        ctx.fillStyle = sel.bad ? "#f85149" : "#3fb950";
-        ctx.font = "bold 10px Inter, sans-serif";
-        ctx.fillText(`${sel.bad ? "Needs inspection" : "Healthy"} · open record`, px + 12, py + 52);
+      // Zoom to the plots once (or to the rover path if there are none yet);
+      // after that keep the user's view.
+      if (!mapState.fitted) {
+        const target = bounds.length ? bounds : (d.path || []);
+        if (target.length) mapState.map.fitBounds(target, { padding: [40, 40], maxZoom: 21 });
+        mapState.fitted = true;
       }
     }
 
-    function setupMapInteraction() {
-      const canvas = document.getElementById("fieldMapCanvas");
-      canvas.addEventListener("click", e => {
-        const rect = canvas.getBoundingClientRect();
-        const mx = e.clientX - rect.left;
-        const my = e.clientY - rect.top;
+    function escapeHtml(text) {
+      return String(text).replace(/[&<>"']/g, ch => (
+        { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+    }
 
-        const sel = MAP_PINS.find(p => p.id === state.selectedMapPin);
-        if (sel && sel._popup) {
-          const b = sel._popup;
-          if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
-            switchTab("records");
-            setTimeout(() => expandRecordById(sel.id), 150);
-            return;
-          }
-        }
+    function statusSpan(text, good) {
+      return `<span class="${good ? "ok-text" : "bad-text"}">${escapeHtml(text)}</span>`;
+    }
 
-        for (const pin of MAP_PINS) {
-          const cx = pin.x * rect.width;
-          const cy = pin.y * rect.height;
-          if (Math.hypot(mx - cx, my - cy) <= pin.r + 8) {
-            state.selectedMapPin = pin.id;
-            drawFieldMap();
-            return;
-          }
-        }
+    function showPlotDetails(plotId) {
+      const p = mapState.data && mapState.data.plots.find(x => x.id === plotId);
+      if (!p) { closeMapPanel(); return; }
+      mapState.selectedId = plotId;
+      mapState.formOpen = false;
+      document.getElementById("mapPanel").hidden = false;
+      document.getElementById("plotForm").hidden = true;
+      document.getElementById("plotDetails").hidden = false;
+
+      const c = p.latest;
+      setVal("pdName", p.name);
+      setVal("pdVariety", p.variety || "No variety");
+      setVal("pdTime", c ? `${formatDay(mapState.data.date)}, ${c.time}` : "No capture this day");
+      document.getElementById("pdColor").innerHTML = c
+        ? statusSpan(c.color_detail, c.color === "Healthy") : "No data";
+      document.getElementById("pdHeight").innerHTML = !c ? "No data"
+        : c.height_cm === null ? "Not measured"
+        : statusSpan(`${c.height_detail} (${c.height_cm.toFixed(0)} cm)`, c.height === "Healthy");
+      document.getElementById("pdStatus").innerHTML = c
+        ? statusSpan(`${c.status}${c.health_index != null ? ` · HI ${Math.round(c.health_index)}%` : ""}`,
+                     c.status === "Healthy")
+        : "No data";
+
+      setVal("pdCapturesTitle", `Captures this day (${p.captures.length})`);
+      const list = document.getElementById("pdCaptures");
+      list.innerHTML = "";
+      p.captures.forEach(cap => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "map-capture";
+        btn.title = "Open in Records";
+        btn.innerHTML = `<span>${cap.time} · ${escapeHtml(cap.id)}</span>` +
+          statusSpan(cap.status === "Healthy" ? "Healthy" : "Needs inspection", cap.status === "Healthy");
+        btn.onclick = () => {
+          switchTab("records");
+          setTimeout(() => expandRecordById(cap.id), 400);
+        };
+        list.appendChild(btn);
       });
+      drawPlots();
+    }
+
+    function closeMapPanel() {
+      mapState.selectedId = null;
+      mapState.formOpen = false;
+      mapState.editingId = null;
+      document.getElementById("mapPanel").hidden = true;
+      if (mapState.draftLayer) mapState.draftLayer.clearLayers();
+      if (mapState.data) drawPlots();
+    }
+
+    // ---- add / edit a plot ----------------------------------------------
+    function openPlotForm(plotId) {
+      const p = plotId !== null && mapState.data ? mapState.data.plots.find(x => x.id === plotId) : null;
+      mapState.editingId = p ? p.id : null;
+      mapState.formOpen = true;
+      document.getElementById("mapPanel").hidden = false;
+      document.getElementById("plotDetails").hidden = true;
+      document.getElementById("plotForm").hidden = false;
+      setVal("pfTitle", p ? `Edit ${p.name}` : "Add plot");
+      showPlotError("");
+
+      const varSel = document.getElementById("pfVariety");
+      varSel.innerHTML = "<option value=''>No variety</option>";
+      ((mapState.data && mapState.data.varieties) || []).forEach(v => {
+        const opt = document.createElement("option");
+        opt.value = String(v.id);
+        opt.textContent = v.name;
+        varSel.appendChild(opt);
+      });
+      document.getElementById("pfName").value = p ? p.name : "";
+      varSel.value = p && p.variety_id ? String(p.variety_id) : "";
+      document.getElementById("pfCorners").value = p
+        ? p.corners.map(c => `${c[0]}, ${c[1]}`).join("\n") : "";
+      drawDraftPlot();
+      document.getElementById("pfName").focus();
+    }
+
+    function readCorners() {
+      return document.getElementById("pfCorners").value
+        .split("\n").map(line => line.trim()).filter(Boolean)
+        .map(line => line.split(",").map(v => parseFloat(v)));
+    }
+
+    function drawDraftPlot() {
+      if (!mapState.draftLayer) return;
+      mapState.draftLayer.clearLayers();
+      const pts = readCorners().filter(c => c.length === 2 && c.every(Number.isFinite));
+      pts.forEach(pt => L.circleMarker(pt, { radius: 4, color: "#ffffff", weight: 2 }).addTo(mapState.draftLayer));
+      if (pts.length >= 2) {
+        L.polygon(pts, { color: "#ffffff", weight: 2, dashArray: "4 4", fillOpacity: 0.1, interactive: false })
+          .addTo(mapState.draftLayer);
+      }
+    }
+
+    function onMapClick(e) {
+      if (!mapState.formOpen) return;
+      const box = document.getElementById("pfCorners");
+      const line = `${e.latlng.lat.toFixed(6)}, ${e.latlng.lng.toFixed(6)}`;
+      box.value = box.value.trim() ? box.value.trim() + "\n" + line : line;
+      drawDraftPlot();
+    }
+
+    function undoCorner() {
+      const box = document.getElementById("pfCorners");
+      const lines = box.value.trim().split("\n");
+      lines.pop();
+      box.value = lines.join("\n");
+      drawDraftPlot();
+    }
+
+    function showPlotError(msg) {
+      const box = document.getElementById("pfError");
+      box.textContent = msg || "";
+      box.style.display = msg ? "block" : "none";
+    }
+
+    async function savePlotForm() {
+      const corners = readCorners();
+      if (corners.some(c => c.length !== 2 || !c.every(Number.isFinite))) {
+        showPlotError("Write each corner as: latitude, longitude");
+        return;
+      }
+      const varietyVal = document.getElementById("pfVariety").value;
+      const body = {
+        name: document.getElementById("pfName").value,
+        corners: corners,
+        variety_id: varietyVal ? parseInt(varietyVal, 10) : null,
+      };
+      const id = mapState.editingId;
+      try {
+        const data = await stdFetch(id === null ? "/api/plots" : `/api/plots/${id}`,
+                                    jsonBody(id === null ? "POST" : "PUT", body));
+        mapState.draftLayer.clearLayers();
+        mapState.formOpen = false;
+        mapState.selectedId = data.plot.id;
+        await loadFieldMap();
+        showPlotDetails(data.plot.id);
+        announceStatus(`Saved ${data.plot.name}`);
+      } catch (err) {
+        showPlotError(err.message);
+      }
+    }
+
+    async function deleteSelectedPlot() {
+      const p = mapState.data.plots.find(x => x.id === mapState.selectedId);
+      if (!p || !confirm(`Delete ${p.name}? Its captures stay in Records.`)) return;
+      try {
+        await stdFetch(`/api/plots/${p.id}`, { method: "DELETE" });
+        closeMapPanel();
+        await loadFieldMap();
+        announceStatus(`Deleted ${p.name}`);
+      } catch (err) {
+        alert(err.message);
+      }
     }
 
     /* RECORDS */
@@ -2997,6 +3162,15 @@
       const qs = new URLSearchParams({ month, plot, variant, status });
       const res = await fetch("/api/records?" + qs.toString());
       const data = await res.json();
+      recState.plots = data.plot_choices || [];
+      recState.varieties = data.variety_choices || [];
+      if (!recState.varieties.length) {
+        // Older server without variety_choices: ask for the list directly.
+        try {
+          const v = await stdFetch("/api/varieties");
+          recState.varieties = (v.varieties || []).map(x => ({ id: x.id, name: x.name }));
+        } catch (e) { /* the edit form will say there are none */ }
+      }
 
       populateFilter("recMonthFilter", data.filters.months, "All Months");
       populateFilter("recPlotFilter", data.filters.plots, "All Plots");
@@ -3010,7 +3184,9 @@
         return;
       }
 
+      recState.byId = {};
       data.records.forEach(r => {
+        const imgUrl = `/api/records/${encodeURIComponent(r.id)}/image`;
         const item = document.createElement("div");
         item.className = "rec-item";
         item.dataset.id = r.id;
@@ -3024,7 +3200,8 @@
         const spread = heightMeasured && r.min_height != null && r.max_height != null
           ? ` (${r.min_height.toFixed(1)}–${r.max_height.toFixed(1)})` : "";
         const heightFull = heightMeasured
-          ? `${r.avg_height.toFixed(1)} cm${spread} · ${r.height_report}` : "Not measured";
+          ? `${r.avg_height.toFixed(1)} cm${spread} · ${r.height_report}${r.height_manual ? " (entered by hand)" : ""}`
+          : "Not measured";
 
         item.innerHTML = `
           <div class="rec-summary" onclick="this.parentElement.classList.toggle('expanded')">
@@ -3039,7 +3216,7 @@
             <img class="rec-thumb" src="/api/records/${encodeURIComponent(r.id)}/image" alt="${r.id}" onerror="this.style.display='none'" />
             <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
               <div class="kv-row"><span class="kv-label">Captured</span><span class="kv-val">${r.captured_full}</span></div>
-              <div class="kv-row"><span class="kv-label">Plot</span><span class="kv-val">${r.plot}</span></div>
+              <div class="kv-row"><span class="kv-label">Plot</span><span class="kv-val">${r.plot}${r.manual ? " (set by hand)" : ""}</span></div>
               <div class="kv-row"><span class="kv-label">Variant</span><span class="kv-val">${r.variant}</span></div>
               <div class="kv-row"><span class="kv-label">GPS</span><span class="kv-val" style="color:var(--good);">${r.gps || "No fix"}</span></div>
             </div>
@@ -3050,10 +3227,97 @@
               <div class="kv-row"><span class="kv-label">Health Index</span><span class="kv-val">${r.health_index != null ? r.health_index.toFixed(0) + "%" : "—"}</span></div>
               <div class="kv-row"><span class="kv-label">Status</span><span class="kv-val" style="color:${isHealthy ? 'var(--good)' : 'var(--red-text)'};">${r.status}</span></div>
             </div>
+            <div class="rec-actions">
+              ${r.file_path ? `<a class="btn small" target="_blank" href="${imgUrl}?kind=full">Full image</a>` : ""}
+              ${r.seg_path ? `<a class="btn small" target="_blank" href="${imgUrl}?kind=segmented">Segmented</a>` : ""}
+              ${r.file_path ? `<a class="btn small" href="${imgUrl}?kind=full&download=true">Download</a>` : ""}
+              <span class="grow"></span>
+              <button type="button" class="btn small" onclick="openRecordEdit('${r.id}')">Edit</button>
+              <button type="button" class="btn small" onclick="deleteRecord('${r.id}')">Delete</button>
+            </div>
+            ${r.file_path ? `<div class="rec-path">Saved as ${escapeHtml(r.file_path)}${r.seg_path ? " and " + escapeHtml(r.seg_path) : ""}</div>` : ""}
+            <div class="rec-edit" id="recEdit-${r.id}" hidden></div>
           </div>
         `;
+        recState.byId[r.id] = r;
         container.appendChild(item);
       });
+    }
+
+    // ---- edit / delete a record ------------------------------------------
+    const recState = { plots: [], varieties: [], byId: {} };
+
+    function openRecordEdit(recId) {
+      const r = recState.byId[recId];
+      const box = document.getElementById("recEdit-" + recId);
+      if (!r || !box) return;
+      if (!box.hidden) { box.hidden = true; return; }      // second click closes it
+      const plotOpts = [`<option value="auto">Auto (nearest to GPS)</option>`]
+        .concat(recState.plots.map(p => `<option value="${p.id}">${escapeHtml(p.name)}</option>`))
+        .concat([`<option value="none">No plot</option>`]).join("");
+      const varOpts = recState.varieties.length
+        ? recState.varieties.map(v => `<option value="${v.id}">${escapeHtml(v.name)}</option>`).join("")
+        : `<option value="">No varieties: add one in Standards</option>`;
+      box.innerHTML = `
+        <label>Plot<select id="rePlot-${recId}" onchange="onRecordPlotChange('${recId}')">${plotOpts}</select></label>
+        <label>Variety<select id="reVariety-${recId}">${varOpts}</select></label>
+        <label>GPS (lat, lon)<input type="text" id="reGps-${recId}" placeholder="No fix" /></label>
+        <label>Avg height (cm)<input type="number" id="reHeight-${recId}" min="1" max="300" step="0.1" placeholder="Not measured" /></label>
+        <div class="survey-error" id="reError-${recId}" style="display:none;" role="alert"></div>
+        <div class="rec-actions">
+          <span class="grow"></span>
+          <button type="button" class="btn small" onclick="document.getElementById('recEdit-${recId}').hidden = true">Cancel</button>
+          <button type="button" class="btn primary small" onclick="saveRecordEdit('${recId}')">Save</button>
+        </div>`;
+      document.getElementById("rePlot-" + recId).value =
+        r.manual ? (r.plot_id !== null ? String(r.plot_id) : "none") : "auto";
+      if (r.variety_id !== null) document.getElementById("reVariety-" + recId).value = String(r.variety_id);
+      document.getElementById("reGps-" + recId).value = r.gps || "";
+      document.getElementById("reHeight-" + recId).value = r.height_measured ? r.avg_height.toFixed(1) : "";
+      box.hidden = false;
+    }
+
+    // Picking a plot that has a variety picks that variety too (it can still be changed).
+    function onRecordPlotChange(recId) {
+      const val = document.getElementById("rePlot-" + recId).value;
+      const p = recState.plots.find(x => String(x.id) === val);
+      if (p && p.variety_id !== null) document.getElementById("reVariety-" + recId).value = String(p.variety_id);
+    }
+
+    async function saveRecordEdit(recId) {
+      const err = document.getElementById("reError-" + recId);
+      const body = {
+        plot: document.getElementById("rePlot-" + recId).value,
+        variety_id: parseInt(document.getElementById("reVariety-" + recId).value, 10),
+        gps: document.getElementById("reGps-" + recId).value,
+      };
+      const h = document.getElementById("reHeight-" + recId).value.trim();
+      body.height_cm = h === "" ? null : parseFloat(h);      // blank = not measured
+      if (h !== "" && !(body.height_cm >= 1 && body.height_cm <= 300)) {
+        err.textContent = "Height must be between 1 and 300 cm, or blank for not measured.";
+        err.style.display = "block";
+        return;
+      }
+      try {
+        await stdFetch(`/api/records/${encodeURIComponent(recId)}`, jsonBody("PUT", body));
+        await loadRecords();
+        expandRecordById(recId);
+        announceStatus(`Saved ${recId}`);
+      } catch (e) {
+        err.textContent = e.message;
+        err.style.display = "block";
+      }
+    }
+
+    async function deleteRecord(recId) {
+      if (!confirm(`Delete ${recId}? Its image files and validation readings are deleted too. This cannot be undone.`)) return;
+      try {
+        await stdFetch(`/api/records/${encodeURIComponent(recId)}`, { method: "DELETE" });
+        await loadRecords();
+        announceStatus(`Deleted ${recId}`);
+      } catch (e) {
+        alert(e.message);
+      }
     }
 
     function populateFilter(selectId, items, allLabel) {
@@ -3911,6 +4175,8 @@
 
     window.addEventListener("DOMContentLoaded", initApp);
   </script>
+  <link rel="stylesheet" href="/static/leaflet/leaflet.css" />
+  <script src="/static/leaflet/leaflet.js"></script>
 </body>
 </html>
 

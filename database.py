@@ -21,9 +21,16 @@ from common import (
 
 DB_PATH = Path(__file__).resolve().parent / "ricetrack.db"
 AUTO_DRIVE_JSON_PATH = Path(__file__).resolve().parent / "auto_drive_path.json"
-FARM_CAPTURES_DIR = Path(__file__).resolve().parent / "farm_captures"
+FARM_CAPTURES_DIR = Path(__file__).resolve().parent / "farm_captures"   # older builds saved here
+# Every capture is saved as image files, one folder per day:
+#   captures/2026-11-21/Plot1-03.jpg            full quality, as the camera took it
+#   captures/2026-11-21/Plot1-03_segmented.jpg  smaller copy with the leaf pixels marked
+CAPTURES_DIR = Path(__file__).resolve().parent / "captures"
+FULL_JPEG_QUALITY = 95
+SEGMENTED_MAX_WIDTH, SEGMENTED_JPEG_QUALITY = 960, 70
 
 DEFAULT_PLOT = "A-01"
+UNASSIGNED_PLOT = "Unassigned"   # a capture with no GPS fix, or too far from every plot
 DEFAULT_VARIANT = "NSIC Rc 222"
 DEFAULT_GPS = "15.67170, 120.89280"
 DEFAULT_AVG_HEIGHT = 100.0
@@ -183,6 +190,26 @@ def init_db():
         # Which variety a record was judged against. Linked by id so renaming
         # a variety does not orphan its records.
         _add_column_if_missing(conn, "records", "variety_id", "INTEGER")
+
+        # Field map: rice plots drawn as polygons (corners as JSON [[lat, lon], ...]).
+        # A record belongs to the plot nearest to where the rover was (plot_id).
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS plots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                variety_id INTEGER,
+                corners TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+        _add_column_if_missing(conn, "records", "plot_id", "INTEGER")
+        _add_column_if_missing(conn, "records", "seg_path", "TEXT")
+        # 1 = plot/variety set by hand in the Records tab; plot changes won't move it.
+        _add_column_if_missing(conn, "records", "manual", "INTEGER NOT NULL DEFAULT 0")
+        # 1 = average height typed in the Records tab instead of measured by the app
+        _add_column_if_missing(conn, "records", "height_manual", "INTEGER NOT NULL DEFAULT 0")
 
         conn.execute(
             """
@@ -384,24 +411,79 @@ def recompute_all_statuses():
         recompute_variety_statuses(v["id"])
 
 
+def save_capture_images(record_id, captured_at, raw_bgr=None, seg_bgr=None, thumb_bytes=None):
+    """Write a capture's images under captures/<day>/ and return their paths
+    relative to the project folder: (full image, segmented image). Either can
+    be None. With no camera frame (older code paths) the thumbnail is saved
+    instead, named _thumbnail so it isn't mistaken for the full photo."""
+    import cv2
+    day_dir = CAPTURES_DIR / str(captured_at)[:10]
+    full_rel = seg_rel = None
+    try:
+        day_dir.mkdir(parents=True, exist_ok=True)
+        if raw_bgr is not None:
+            target = day_dir / f"{record_id}.jpg"
+            cv2.imwrite(str(target), raw_bgr, [cv2.IMWRITE_JPEG_QUALITY, FULL_JPEG_QUALITY])
+            full_rel = target.relative_to(CAPTURES_DIR.parent).as_posix()
+        elif thumb_bytes:
+            target = day_dir / f"{record_id}_thumbnail.jpg"
+            target.write_bytes(bytes(thumb_bytes))
+            full_rel = target.relative_to(CAPTURES_DIR.parent).as_posix()
+        if seg_bgr is not None:
+            h, w = seg_bgr.shape[:2]
+            if w > SEGMENTED_MAX_WIDTH:
+                seg_bgr = cv2.resize(seg_bgr, (SEGMENTED_MAX_WIDTH, round(h * SEGMENTED_MAX_WIDTH / w)),
+                                     interpolation=cv2.INTER_AREA)
+            target = day_dir / f"{record_id}_segmented.jpg"
+            cv2.imwrite(str(target), seg_bgr, [cv2.IMWRITE_JPEG_QUALITY, SEGMENTED_JPEG_QUALITY])
+            seg_rel = target.relative_to(CAPTURES_DIR.parent).as_posix()
+    except Exception as exc:
+        print(f"[RiceTrack] Could not save the images of {record_id}: {exc}")
+    return full_rel, seg_rel
+
+
+def record_file(rel_path):
+    """Absolute path of a stored image, or None if it is missing or outside the project."""
+    if not rel_path:
+        return None
+    base = CAPTURES_DIR.parent.resolve()
+    path = (base / rel_path).resolve()
+    if base not in path.parents or not path.is_file():
+        return None
+    return path
+
+
 def _next_id(conn, plot: str) -> str:
-    count = conn.execute(
-        "SELECT COUNT(*) FROM records WHERE plot = ?", (plot,)
-    ).fetchone()[0]
-    return f"{plot}-{count + 1:02d}"
+    """Record IDs look like "<plot>-03". Spaces and symbols in a plot name are
+    dropped ("Plot 1" -> "Plot1-03"), and a number already used is skipped,
+    since records can move between plots when plots are edited."""
+    prefix = "".join(ch for ch in plot if ch.isalnum() or ch == "-") or "R"
+    n = conn.execute("SELECT COUNT(*) FROM records WHERE id LIKE ?", (prefix + "-%",)).fetchone()[0]
+    while True:
+        n += 1
+        candidate = f"{prefix}-{n:02d}"
+        if not conn.execute("SELECT 1 FROM records WHERE id = ?", (candidate,)).fetchone():
+            return candidate
 
 
 def insert_record(record: dict) -> str:
     """Insert one operational inspection record and return its ID."""
-    plot = record.get("plot", DEFAULT_PLOT)
     gps = record.get("gps", DEFAULT_GPS)
+    # Which plot: the one nearest to the rover's GPS position (see nearest_plot).
+    plot_id, plot, match = None, record.get("plot"), None
+    if plot is None:
+        match = nearest_plot(gps)
+        plot_id, plot = (match["id"], match["name"]) if match else (None, UNASSIGNED_PLOT)
     avg_hue = float(record["avg_hue"])
     leaf_report = record["leaf_report"]
     image_bytes = record.get("image")
     captured_at = record.get("captured_at") or datetime.now().isoformat(timespec="seconds")
 
-    # Judge against the current standard, and remember which one it was.
+    # Judge against the plot's variety when the plot has one, otherwise the
+    # current standard, and remember which one it was.
     current = get_current_variety()
+    if plot_id is not None and match.get("variety_id") is not None:
+        current = get_judging_variety(match["variety_id"]) or current
     variety_id = current["id"] if current else None
     variant = record.get("variant") or (current["name"] if current else DEFAULT_VARIANT)
     colour = _colour(current["bands"], current["p5_healthy"], current["color_weight"]) \
@@ -427,31 +509,8 @@ def insert_record(record: dict) -> str:
     with _connect() as conn:
         record_id = _next_id(conn, plot)
 
-        # Automatically save image to the farm_captures/ folder
-        file_path_rel = None
-        try:
-            FARM_CAPTURES_DIR.mkdir(parents=True, exist_ok=True)
-            ts_str = captured_at.replace(":", "").replace("-", "").replace("T", "_")
-            filename = f"capture_{record_id}_{ts_str}.jpg"
-            target_path = FARM_CAPTURES_DIR / filename
-            raw_bgr = record.get("raw_bgr")
-            if raw_bgr is not None:
-                import cv2
-                cv2.imwrite(str(target_path), raw_bgr, [cv2.IMWRITE_JPEG_QUALITY, 95])
-                file_path_rel = f"farm_captures/{filename}"
-            elif image_bytes:
-                with open(target_path, "wb") as f:
-                    f.write(image_bytes)
-                file_path_rel = f"farm_captures/{filename}"
-
-            # If annotated/segmented overlay is provided, also save it
-            seg_bgr = record.get("seg_bgr")
-            if seg_bgr is not None:
-                import cv2
-                seg_filename = f"capture_{record_id}_{ts_str}_seg.jpg"
-                cv2.imwrite(str(FARM_CAPTURES_DIR / seg_filename), seg_bgr, [cv2.IMWRITE_JPEG_QUALITY, 92])
-        except Exception:
-            file_path_rel = None
+        file_path_rel, seg_path_rel = save_capture_images(
+            record_id, captured_at, record.get("raw_bgr"), record.get("seg_bgr"), image_bytes)
 
         record["saved_file_path"] = file_path_rel
 
@@ -461,8 +520,8 @@ def insert_record(record: dict) -> str:
                 (id, captured_at, plot, variant, gps, avg_height, avg_hue,
                  height_report, leaf_report, status, image,
                  lab_l, lab_a, lab_b, hue_method, segmentation_v_min, file_path,
-                 variety_id, min_height, max_height, dgci, health_index)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 variety_id, min_height, max_height, dgci, health_index, plot_id, seg_path)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 record_id,
@@ -487,6 +546,8 @@ def insert_record(record: dict) -> str:
                 record.get("max_height") if height_report != HEIGHT_NOT_MEASURED else None,
                 record.get("dgci"),
                 record["health_index"],
+                plot_id,
+                seg_path_rel,
             ),
         )
     return record_id
@@ -907,6 +968,19 @@ def get_current_variety() -> dict | None:
         row = conn.execute(
             "SELECT * FROM varieties WHERE is_current = 1 ORDER BY id LIMIT 1"
         ).fetchone()
+    return _judging_dict(row)
+
+
+def get_judging_variety(variety_id) -> dict | None:
+    """A variety in the same form as get_current_variety(), or None."""
+    if variety_id is None:
+        return None
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM varieties WHERE id = ?", (int(variety_id),)).fetchone()
+    return _judging_dict(row)
+
+
+def _judging_dict(row) -> dict | None:
     if row is None:
         return None
     return {
@@ -1140,6 +1214,31 @@ def _seed_and_migrate() -> bool:
                 (json.dumps(now),),
             )
 
+        # Field map: start with the example plot from the PhilRice test field.
+        if not conn.execute(
+                "SELECT 1 FROM app_settings WHERE key = 'migration.example_plot'").fetchone():
+            if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
+                conn.execute(
+                    "INSERT INTO plots (name, variety_id, corners, created_at) VALUES (?, ?, ?, ?)",
+                    (EXAMPLE_PLOT[0], current["id"], json.dumps(EXAMPLE_PLOT[1]), now))
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES ('migration.example_plot', ?)",
+                (json.dumps(now),))
+
+        # Records from before images were saved as files: write their database
+        # thumbnail to captures/<day>/<id>_thumbnail.jpg so every record has a file.
+        if not conn.execute(
+                "SELECT 1 FROM app_settings WHERE key = 'migration.thumbnail_files'").fetchone():
+            for r in conn.execute(
+                    "SELECT id, captured_at, image FROM records "
+                    "WHERE (file_path IS NULL OR file_path = '') AND image IS NOT NULL").fetchall():
+                full_rel, _seg = save_capture_images(r["id"], r["captured_at"], thumb_bytes=r["image"])
+                if full_rel:
+                    conn.execute("UPDATE records SET file_path = ? WHERE id = ?", (full_rel, r["id"]))
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES ('migration.thumbnail_files', ?)",
+                (json.dumps(now),))
+
         # Persist the rover settings the first time so later edits have a row.
         for key, (kind, default, _lo, _hi) in ROVER_SETTINGS.items():
             conn.execute(
@@ -1148,6 +1247,339 @@ def _seed_and_migrate() -> bool:
             )
     return changed
 
+
+
+# ---------------------------------------------------------------------------
+# Field map: plots and which plot each capture belongs to
+# ---------------------------------------------------------------------------
+# The rover stops on the air strip beside a plot and faces it, so its GPS
+# position is just outside the plot. A capture belongs to the nearest plot,
+# as long as that plot is within MAX_PLOT_DISTANCE_M (the NEO-6M is only
+# accurate to a few metres, and the air strip line given for PhilRice is
+# about 18 m from the example plot).
+MAX_PLOT_DISTANCE_M = 25.0
+PLOT_NAME_MAX = 30
+
+# The plot from the PhilRice test field, added on the first run.
+EXAMPLE_PLOT = ("Plot 1", [[15.671253, 120.894869], [15.671240, 120.894940],
+                           [15.671140, 120.894917], [15.671147, 120.894846]])
+
+
+def parse_gps(text):
+    """'15.67125, 120.89487' -> (15.67125, 120.89487), or None."""
+    try:
+        lat, lon = (float(v) for v in str(text).split(","))
+    except (TypeError, ValueError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
+def _to_metres(lat, lon, lat0, lon0):
+    """Flat x/y in metres around (lat0, lon0). Fine over a few hundred metres."""
+    x = (lon - lon0) * 111320.0 * math.cos(math.radians(lat0))
+    y = (lat - lat0) * 110540.0
+    return x, y
+
+
+def _distance_to_plot_m(lat, lon, corners) -> float:
+    """0 inside the plot, otherwise the distance in metres to its nearest edge."""
+    pts = [_to_metres(a, b, lat, lon) for a, b in corners]   # the point itself is (0, 0)
+    inside = False
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        if (y1 > 0) != (y2 > 0) and 0 < x1 + (0 - y1) * (x2 - x1) / (y2 - y1):
+            inside = not inside
+    if inside:
+        return 0.0
+    best = float("inf")
+    for (x1, y1), (x2, y2) in zip(pts, pts[1:] + pts[:1]):
+        dx, dy = x2 - x1, y2 - y1
+        length2 = dx * dx + dy * dy
+        t = 0.0 if length2 == 0 else max(0.0, min(1.0, -(x1 * dx + y1 * dy) / length2))
+        best = min(best, math.hypot(x1 + t * dx, y1 + t * dy))
+    return best
+
+
+def _plot_dict(row) -> dict:
+    return {"id": row["id"], "name": row["name"], "variety_id": row["variety_id"],
+            "corners": json.loads(row["corners"])}
+
+
+def list_plots() -> list:
+    with _connect() as conn:
+        rows = conn.execute("SELECT * FROM plots ORDER BY name COLLATE NOCASE").fetchall()
+    return [_plot_dict(r) for r in rows]
+
+
+def nearest_plot(gps_text, plots=None):
+    """The plot a capture at this GPS position belongs to, or None."""
+    pos = parse_gps(gps_text)
+    if pos is None:
+        return None
+    best, best_d = None, MAX_PLOT_DISTANCE_M
+    for p in plots if plots is not None else list_plots():
+        d = _distance_to_plot_m(pos[0], pos[1], p["corners"])
+        if d <= best_d:
+            best, best_d = p, d
+    return best
+
+
+def _clean_plot(name, corners, variety_id):
+    name = " ".join(str(name or "").split())
+    if not name:
+        raise ValueError("Give the plot a name.")
+    if len(name) > PLOT_NAME_MAX:
+        raise ValueError(f"Keep the plot name to {PLOT_NAME_MAX} characters or fewer.")
+    if name.lower() == UNASSIGNED_PLOT.lower():
+        raise ValueError(f'"{UNASSIGNED_PLOT}" is reserved. Pick another name.')
+    try:
+        pts = [[float(a), float(b)] for a, b in corners]
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Each corner needs a latitude and a longitude.") from exc
+    if len(pts) < 3:
+        raise ValueError("A plot needs at least 3 corners.")
+    for lat, lon in pts:
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError(f"{lat}, {lon} is not a valid coordinate.")
+    if variety_id is not None and get_variety(int(variety_id)) is None:
+        raise ValueError("That rice variety no longer exists.")
+    return name, pts, (int(variety_id) if variety_id is not None else None)
+
+
+def reassign_plots() -> int:
+    """Put every record with a GPS fix in its nearest plot again, and judge it
+    against that plot's variety (if the plot has one). Called after plots are
+    added, moved, deleted or given another variety. Records edited by hand in
+    the Records tab (manual = 1) are left alone. Record IDs do not change."""
+    plots = list_plots()
+    names = {v["id"]: v["name"] for v in list_varieties()}
+    changed, touched_varieties = 0, set()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT id, gps, plot, plot_id, variety_id FROM records WHERE manual = 0").fetchall()
+        for r in rows:
+            if parse_gps(r["gps"]) is None:
+                continue
+            match = nearest_plot(r["gps"], plots)
+            plot_id, plot = (match["id"], match["name"]) if match else (None, UNASSIGNED_PLOT)
+            variety_id = r["variety_id"]
+            if match and match["variety_id"] is not None:
+                variety_id = match["variety_id"]
+            if (r["plot_id"], r["plot"], r["variety_id"]) != (plot_id, plot, variety_id):
+                conn.execute(
+                    "UPDATE records SET plot_id = ?, plot = ?, variety_id = ?, "
+                    "variant = COALESCE(?, variant) WHERE id = ?",
+                    (plot_id, plot, variety_id, names.get(variety_id), r["id"]))
+                changed += 1
+                if r["variety_id"] != variety_id:
+                    touched_varieties.update(v for v in (r["variety_id"], variety_id) if v is not None)
+    for vid in touched_varieties:
+        recompute_variety_statuses(vid)
+    return changed
+
+
+def save_plot(plot_id, name, corners, variety_id) -> dict:
+    """Create (plot_id None) or update a plot, then re-sort the records."""
+    name, pts, variety_id = _clean_plot(name, corners, variety_id)
+    try:
+        with _connect() as conn:
+            if plot_id is None:
+                cur = conn.execute(
+                    "INSERT INTO plots (name, variety_id, corners, created_at) VALUES (?, ?, ?, ?)",
+                    (name, variety_id, json.dumps(pts), _now()))
+                plot_id = cur.lastrowid
+            else:
+                if not conn.execute("SELECT 1 FROM plots WHERE id = ?", (int(plot_id),)).fetchone():
+                    raise ValueError("That plot no longer exists.")
+                conn.execute("UPDATE plots SET name = ?, variety_id = ?, corners = ? WHERE id = ?",
+                             (name, variety_id, json.dumps(pts), int(plot_id)))
+                conn.execute("UPDATE records SET plot = ? WHERE plot_id = ?", (name, int(plot_id)))
+    except sqlite3.IntegrityError as exc:
+        raise ValueError(f'A plot named "{name}" already exists.') from exc
+    reassign_plots()
+    return next(p for p in list_plots() if p["id"] == int(plot_id))
+
+
+def delete_plot(plot_id) -> None:
+    with _connect() as conn:
+        conn.execute("DELETE FROM plots WHERE id = ?", (int(plot_id),))
+        conn.execute("UPDATE records SET plot_id = NULL, plot = ? WHERE plot_id = ?",
+                     (UNASSIGNED_PLOT, int(plot_id)))
+    reassign_plots()
+
+
+def capture_dates() -> list:
+    """Every day with at least one capture, newest first (YYYY-MM-DD)."""
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT substr(captured_at, 1, 10) AS d FROM records ORDER BY d DESC"
+        ).fetchall()
+    return [r["d"] for r in rows]
+
+
+def _color_and_height(r, v) -> dict:
+    """Plain-language colour and height status of one record, judged against
+    the variety it was captured under (v, a varieties row or None)."""
+    colour = _row_colour(v) if v is not None else _colour()
+    height_rng = (v["height_lo"], v["height_hi"]) if v is not None else STANDARDS["height"]
+    color_ok = hue_is_healthy(float(r["avg_hue"]), colour["bands"], colour["p5_healthy"])
+    tone = (r["leaf_report"] or "").strip()
+    if r["height_report"] == HEIGHT_NOT_MEASURED:
+        height_text, height_ok = "Not measured", None
+    elif float(r["avg_height"]) < height_rng[0]:
+        height_text, height_ok = "Stunted", False
+    elif float(r["avg_height"]) > height_rng[1]:
+        height_text, height_ok = "Too tall", False
+    else:
+        height_text, height_ok = "Healthy", True
+    pos = parse_gps(r["gps"])
+    return {
+        "id": r["id"],
+        "time": r["captured_at"][11:16],
+        "lat": pos[0] if pos else None,
+        "lon": pos[1] if pos else None,
+        "plot": r["plot"],
+        "color": "Healthy" if color_ok else "Needs Inspection",
+        "color_detail": tone[:1].upper() + tone[1:] if tone else "Unknown",
+        "height": "No data" if height_ok is None else ("Healthy" if height_ok else "Needs Inspection"),
+        "height_detail": height_text,
+        "height_cm": None if height_ok is None else round(float(r["avg_height"]), 1),
+        "status": r["status"],
+        "health_index": r["health_index"],
+    }
+
+
+def map_overview(day: str | None) -> dict:
+    """Everything the Field map tab shows for one inspection day.
+
+    Each plot gets its captures from that day (newest first). The plot's
+    summary is its newest capture; a plot with none that day says "No data".
+    """
+    dates = capture_dates()
+    if day not in dates:
+        day = dates[0] if dates else None
+    with _connect() as conn:
+        varieties = {v["id"]: v for v in conn.execute("SELECT * FROM varieties").fetchall()}
+        recs = [] if day is None else conn.execute(
+            "SELECT * FROM records WHERE substr(captured_at, 1, 10) = ? ORDER BY captured_at DESC",
+            (day,)).fetchall()
+    by_plot = {}
+    for r in recs:
+        by_plot.setdefault(r["plot_id"], []).append(
+            _color_and_height(r, varieties.get(r["variety_id"])))
+    plots = []
+    for p in list_plots():
+        v = varieties.get(p["variety_id"])
+        caps = by_plot.get(p["id"], [])
+        plots.append({**p, "variety": v["name"] if v else None,
+                      "latest": caps[0] if caps else None, "captures": caps})
+    # Every capture of the day with a GPS fix, for the pins on the map.
+    pins = [c for caps in by_plot.values() for c in caps if c["lat"] is not None]
+    return {"dates": dates, "date": day, "plots": plots, "pins": pins,
+            "unassigned": len(by_plot.get(None, []))}
+
+
+# ---------------------------------------------------------------------------
+# Editing and deleting records (Records tab)
+# ---------------------------------------------------------------------------
+HEIGHT_EDIT_MIN, HEIGHT_EDIT_MAX = 1, 300   # cm
+
+
+def update_record(record_id, plot_choice, variety_id, gps, height="keep") -> dict:
+    """Change where a record belongs, what it is judged against, and its height.
+
+    height: a number (cm), None (not measured), or "keep" to leave it as is.
+    A height that differs from the stored one is marked as entered by hand
+    and its min/max are cleared, since nothing measured them.
+
+    plot_choice: "auto" (nearest plot to the GPS, as for a new capture),
+    "none" (no plot), or a plot id. A record set to a plot by hand, or to
+    "none", is marked manual so later plot edits don't move it.
+    """
+    gps = " ".join(str(gps or "").split())
+    if gps and parse_gps(gps) is None:
+        raise ValueError("GPS must be written as: latitude, longitude")
+    variety = get_judging_variety(variety_id)
+    if variety is None:
+        raise ValueError("Pick a rice variety.")
+    with _connect() as conn:
+        old = conn.execute("SELECT * FROM records WHERE id = ?", (record_id,)).fetchone()
+    if old is None:
+        raise ValueError("That record no longer exists.")
+
+    if plot_choice == "auto":
+        manual = 0
+        match = nearest_plot(gps)
+        plot_id, plot = (match["id"], match["name"]) if match else (None, UNASSIGNED_PLOT)
+        if match and match["variety_id"] is not None:
+            variety = get_judging_variety(match["variety_id"]) or variety
+    elif plot_choice == "none":
+        manual, plot_id, plot = 1, None, UNASSIGNED_PLOT
+    else:
+        chosen = next((p for p in list_plots() if p["id"] == int(plot_choice)), None)
+        if chosen is None:
+            raise ValueError("That plot no longer exists.")
+        manual, plot_id, plot = 1, chosen["id"], chosen["name"]
+
+    # Height
+    old_measured = old["height_report"] != HEIGHT_NOT_MEASURED
+    old_height = round(float(old["avg_height"]), 1) if old_measured else None
+    if height != "keep":
+        if height is not None:
+            try:
+                height = round(float(height), 1)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Height must be a number in cm.") from exc
+            if not HEIGHT_EDIT_MIN <= height <= HEIGHT_EDIT_MAX:
+                raise ValueError(f"Height must be between {HEIGHT_EDIT_MIN} and {HEIGHT_EDIT_MAX} cm.")
+        if height == old_height:
+            height = "keep"
+
+    with _connect() as conn:
+        conn.execute(
+            "UPDATE records SET gps = ?, plot = ?, plot_id = ?, variety_id = ?, variant = ?, "
+            "manual = ? WHERE id = ?",
+            (gps, plot, plot_id, variety["id"], variety["name"], manual, record_id))
+        if height != "keep":
+            if height is None:
+                conn.execute(
+                    "UPDATE records SET avg_height = ?, height_report = ?, min_height = NULL, "
+                    "max_height = NULL, height_manual = 0 WHERE id = ?",
+                    (DEFAULT_AVG_HEIGHT, HEIGHT_NOT_MEASURED, record_id))
+            else:
+                # "healthy" is a placeholder; the re-judge below sets the real verdict.
+                conn.execute(
+                    "UPDATE records SET avg_height = ?, height_report = 'healthy', min_height = NULL, "
+                    "max_height = NULL, height_manual = 1 WHERE id = ?",
+                    (height, record_id))
+    # Re-judge against the (possibly new) variety; the old one's records too.
+    for vid in {old["variety_id"], variety["id"]} - {None}:
+        recompute_variety_statuses(vid)
+    return fetch_record(record_id)
+
+
+def fetch_record(record_id) -> dict | None:
+    with _connect() as conn:
+        row = conn.execute("SELECT * FROM records WHERE id = ?", (record_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def delete_record(record_id) -> None:
+    """Delete a record, its validation readings and its image files."""
+    rec = fetch_record(record_id)
+    if rec is None:
+        return
+    with _connect() as conn:
+        conn.execute("DELETE FROM validation_readings WHERE record_id = ?", (record_id,))
+        conn.execute("DELETE FROM records WHERE id = ?", (record_id,))
+    for rel in (rec.get("file_path"), rec.get("seg_path")):
+        path = record_file(rel)
+        if path is not None:
+            try:
+                path.unlink()
+            except OSError as exc:
+                print(f"[RiceTrack] Could not delete {path}: {exc}")
 
 init_db()
 _migrated = _seed_and_migrate()
