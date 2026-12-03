@@ -59,6 +59,10 @@ TEMPLATE_PATH = BASE_DIR / "templates" / "index.html"
 SURVEY_SEC_PER_90DEG = 2.0      # nominal time for one 90 degree turn
 SURVEY_CAPTURE_DWELL_S = 3.0    # settle + capture + evaluate + save
 SURVEY_SETTLE_S = 0.4           # pause after every motion so the frame is still
+TURN_NEAR_DEG = 3.0             # within this of the target, let the ESP32 finish the turn
+TURN_STILL_DEG = 0.3            # yaw change that still counts as "holding still"
+TURN_STILL_S = 0.3              # ...for this long = turn finished
+TURN_SETTLE_MAX_S = 1.5         # never wait longer than this for the turn to settle
 SURVEY_MAX_CAPTURES = 30
 SURVEY_MAX_DISTANCE_M = 50.0
 
@@ -180,6 +184,12 @@ class WebHardwareHub:
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
 
+        # Ordered Wi-Fi command sender (see _wifi_send)
+        self._wifi_cv = threading.Condition()
+        self._wifi_next: str | None = None
+        self._wifi_thread: threading.Thread | None = None
+        self.wifi_cmd_ok: bool | None = None
+
     def _initial_survey_state(self) -> dict:
         return {
             "active": False,
@@ -210,12 +220,15 @@ class WebHardwareHub:
         self.roll = float(roll)
         self.pitch = float(pitch)
         self.yaw = round(self.imu.yaw, 1)
+        self._check_tilt_cutoff()
+
+    def _check_tilt_cutoff(self):
+        """Stop any automatic driving when the rover tilts past the limit.
+        Runs for IMU readings from USB serial and from the ESP32's Wi-Fi."""
         tilt_limit = float(STANDARDS.get("tilt", 15))
-        if (self.auto_active or self.survey_active) and max(abs(self.roll), abs(self.pitch)) > tilt_limit:
-            tilt = max(abs(self.roll), abs(self.pitch))
-            self._stop_auto_unlocked(
-                f"Safety cutoff: Tilt {tilt:.0f}° > {tilt_limit:.0f}° — Stopped"
-            )
+        tilt = max(abs(self.roll), abs(self.pitch))
+        if (self.auto_active or self.survey_active) and tilt > tilt_limit:
+            self._stop_auto_unlocked(f"Safety cutoff: Tilt {tilt:.0f}° > {tilt_limit:.0f}° — Stopped")
             self.stop_auto_survey(f"tilt {tilt:.0f}° is above the {tilt_limit:.0f}° limit")
 
     def _on_imu_state(self, ok: bool):
@@ -249,7 +262,7 @@ class WebHardwareHub:
         self._running = False
         self.stop_auto_survey("server shutting down")
         self.stop_auto_drive("Server shutting down")
-        self.motors.stop()
+        self._send_esp32_cmd("stop")
         self.camera.stop()
         self.imu.stop()
         self.gps.stop()
@@ -274,18 +287,20 @@ class WebHardwareHub:
                     self.auto_direction = norm
                     self.auto_pausing = False
                     self.auto_countdown_s = self.auto_interval_s
-                    self.motors.execute(self.auto_direction)
+                    self._send_esp32_cmd(self.auto_direction)
                     self.motor_cmd = self.auto_direction
-                    self.speed = self.motors._current_speed
+                    self.speed = self._drive_speed(self.auto_direction)
                     self._update_reminder(pulsed=True)
                     self._record_auto_cycle()
                     return
                 else:
                     self._stop_auto_unlocked("Stopped by operator — Auto Train Drive OFF")
 
-            self.motors.execute(norm)
-            self.motor_cmd = self.motors._current_cmd
-            self.speed = self.motors._current_speed
+            if norm not in ("forward", "backward", "left", "right"):
+                norm = "stop"
+            self._send_esp32_cmd(norm)
+            self.motor_cmd = norm
+            self.speed = self._drive_speed(norm)
 
     def start_auto_drive(self, interval_s: int = 5, mode: str = "train_pulse", direction: str = "forward"):
         with self._lock:
@@ -296,9 +311,9 @@ class WebHardwareHub:
             self.auto_pausing = False
             self.auto_cycle = 1
             self.auto_countdown_s = self.auto_interval_s
-            self.motors.execute(self.auto_direction)
+            self._send_esp32_cmd(self.auto_direction)
             self.motor_cmd = self.auto_direction
-            self.speed = self.motors._current_speed
+            self.speed = self._drive_speed(self.auto_direction)
             self._update_reminder(pulsed=True)
             self._record_auto_cycle()
 
@@ -310,7 +325,7 @@ class WebHardwareHub:
         was_active = self.auto_active
         self.auto_active = False
         self.auto_pausing = False
-        self.motors.execute("stop")
+        self._send_esp32_cmd("stop")
         self.motor_cmd = "stop"
         self.speed = 0.0
         if was_active:
@@ -537,31 +552,76 @@ class WebHardwareHub:
         self.motor_cmd = "stop"
         self.speed = 0.0
 
-    def _send_esp32_cmd(self, act: str, spd: float | None = None, turn_dir: str | None = None, deg: float | None = None):
-        """Dispatch commands to ESP32 over Serial bridge and/or Wi-Fi AP."""
-        # 1. Serial USB bridge
-        if act == "stop":
-            self.motors.execute("stop")
-        elif act in ("forward", "backward", "left", "right"):
-            self.motors.execute(act)
-        elif act == "turn_deg" and turn_dir and deg:
-            self.motors._bridge._send_json({"c": "t", "dir": turn_dir, "deg": deg})
+    # ---------------------------------------------------------- motor link
+    # The ESP32 can be reached two ways: USB serial (JSON lines) and its Wi-Fi
+    # access point (http://192.168.4.1/cmd). Every motion command goes through
+    # _send_esp32_cmd so manual driving, the survey and abort all behave alike:
+    #   - "stop" goes out on BOTH links, so the rover stops whichever one works;
+    #   - any other command goes out on ONE link only (serial when the ESP32 is
+    #     really answering on it, otherwise Wi-Fi). Sending a 90 degree turn on
+    #     both links could make the ESP32 turn twice.
+    ESP32_WIFI_URL = "http://192.168.4.1/cmd"
 
-        # 2. Wi-Fi HTTP bridge failover (if ESP32 AP is active at 192.168.4.1)
-        def _bg_post():
+    def serial_link_live(self) -> bool:
+        link = self.motors.link_status()
+        return bool(link.get("telemetry_ok") and link.get("data_seen") and not link.get("simulating"))
+
+    def _send_esp32_cmd(self, act: str, spd: float | None = None, turn_dir: str | None = None,
+                        deg: float | None = None) -> str:
+        """Send one motion command. Returns the link used: "serial", "wifi" or "both"."""
+        serial_live = self.serial_link_live()
+        if act == "stop":
+            self.motors.stop()                 # serial (harmless if not connected)
+            self._wifi_send("act=stop")
+            return "both"
+        if serial_live:
+            if act in ("forward", "backward", "left", "right"):
+                self.motors.execute(act)
+            elif act == "turn_deg" and turn_dir and deg:
+                self.motors._current_cmd = f"turn_{turn_dir}"
+                self.motors._bridge._send_json({"c": "t", "dir": turn_dir, "deg": deg})
+            return "serial"
+        q = f"act={act}"
+        if spd is not None:
+            q += f"&spd={spd}"
+        if turn_dir:
+            q += f"&dir={turn_dir}"
+        if deg is not None:
+            q += f"&deg={deg}"
+        self._wifi_send(q)
+        self.motors._current_cmd = act          # keep the serial de-duplication honest
+        return "wifi"
+
+    def _wifi_send(self, query: str):
+        """Queue a Wi-Fi command. One sender thread sends them in order; if a
+        newer command arrives before an older one went out, only the newer one
+        is sent. So a "stop" can never be overtaken by the "forward" before it."""
+        with self._wifi_cv:
+            self._wifi_next = query
+            self._wifi_cv.notify()
+            if self._wifi_thread is None or not self._wifi_thread.is_alive():
+                self._wifi_thread = threading.Thread(target=self._wifi_worker, daemon=True)
+                self._wifi_thread.start()
+
+    def _wifi_worker(self):
+        import urllib.request
+        while True:
+            with self._wifi_cv:
+                while self._wifi_next is None:
+                    self._wifi_cv.wait()
+                query, self._wifi_next = self._wifi_next, None
             try:
-                import urllib.request
-                q = f"act={act}"
-                if spd is not None:
-                    q += f"&spd={spd}"
-                if turn_dir:
-                    q += f"&dir={turn_dir}"
-                if deg is not None:
-                    q += f"&deg={deg}"
-                urllib.request.urlopen(f"http://192.168.4.1/cmd?{q}", timeout=0.8)
+                urllib.request.urlopen(f"{self.ESP32_WIFI_URL}?{query}", timeout=0.8).read()
+                self.wifi_cmd_ok = True
             except Exception:
-                pass
-        threading.Thread(target=_bg_post, daemon=True).start()
+                self.wifi_cmd_ok = False
+
+    def _drive_speed(self, cmd: str) -> float:
+        if cmd in ("forward", "backward"):
+            return round(PINS.drive_duty * self.motors.MAX_SPEED_MPS, 1)
+        if cmd in ("left", "right"):
+            return round(PINS.turn_duty * self.motors.MAX_SPEED_MPS, 1)
+        return 0.0
 
     def _survey_drive(self, dist_m: float, detail: str) -> bool:
         """Drive straight for dist_m, timed from sec_per_meter. False if aborted."""
@@ -571,9 +631,9 @@ class WebHardwareHub:
         target_s = max(0.1, dist_m * sec_per_m)
         base_done = float(self.survey_state.get("distance_done_m", 0.0))
 
-        self._send_esp32_cmd("forward", spd=0.75)
+        self._send_esp32_cmd("forward", spd=PINS.drive_duty)
         self.motor_cmd = "forward"
-        self.speed = self.motors._current_speed or 0.75
+        self.speed = self._drive_speed("forward")
 
         t0 = time.monotonic()
         while self.survey_active and self._running:
@@ -628,7 +688,11 @@ class WebHardwareHub:
                     current_yaw=round(self.imu.yaw, 1),
                     phase_detail=f"{detail} · {delta:.0f}° of {target_degrees:.0f}°",
                 )
-                if delta >= target_degrees - 1.5:
+                # Close to the target: the ESP32's turn controller brakes and
+                # nudges on its own. Wait for the heading to stop changing
+                # instead of cutting the motors mid-brake.
+                if delta >= target_degrees - TURN_NEAR_DEG:
+                    self._wait_turn_settled()
                     break
             else:
                 self._survey_set(
@@ -638,11 +702,25 @@ class WebHardwareHub:
                     break
             time.sleep(0.04)
 
-        time.sleep(0.25)          # let the ESP32 brake pulse settle
         self._survey_halt()
         if self.survey_active:
             time.sleep(SURVEY_SETTLE_S)
         return self.survey_active
+
+    def _wait_turn_settled(self):
+        """Wait until the yaw holds still (the ESP32 finished its turn) or a
+        short time cap runs out."""
+        t_end = time.monotonic() + TURN_SETTLE_MAX_S
+        last = self.imu.yaw
+        still_since = time.monotonic()
+        while time.monotonic() < t_end and self.survey_active and self._running:
+            time.sleep(0.05)
+            now_yaw = self.imu.yaw
+            if abs(now_yaw - last) > TURN_STILL_DEG:
+                still_since = time.monotonic()
+                last = now_yaw
+            elif time.monotonic() - still_since >= TURN_STILL_S:
+                return
 
     def _survey_turn_180(self, turn_dir: str, detail: str) -> bool:
         """Two 90 degree turns. Yaw wraps at 180, so one 180 cannot close the loop."""
@@ -833,6 +911,7 @@ class WebHardwareHub:
                                 self.yaw = round(self.imu._bridge._current_yaw, 1)
                                 self.pitch = round(self.imu._bridge._current_pitch, 1)
                                 self.roll = round(self.imu._bridge._current_roll, 1)
+                                self._check_tilt_cutoff()
                             # Sync NEO-6M GPS if present on ESP32
                             if "gps_state" in tdata:
                                 self._esp_wifi_gps_ts = now
@@ -903,16 +982,16 @@ class WebHardwareHub:
                             self.auto_pausing = False
                             self.auto_cycle += 1
                             self.auto_countdown_s = self.auto_interval_s
-                            self.motors.execute(self.auto_direction)
+                            self._send_esp32_cmd(self.auto_direction)
                             self.motor_cmd = self.auto_direction
-                            self.speed = self.motors._current_speed
+                            self.speed = self._drive_speed(self.auto_direction)
                             self._update_reminder(pulsed=True)
                         else:
                             self.auto_countdown_s -= 1
                             if self.auto_countdown_s <= 0:
                                 if self.auto_mode == "stop_capture":
                                     self.auto_pausing = True
-                                    self.motors.execute("stop")
+                                    self._send_esp32_cmd("stop")
                                     self.motor_cmd = "stop"
                                     self.speed = 0.0
                                     self.auto_reminder = (
@@ -923,9 +1002,9 @@ class WebHardwareHub:
                                 else:
                                     self.auto_cycle += 1
                                     self.auto_countdown_s = self.auto_interval_s
-                                    self.motors.execute(self.auto_direction)
+                                    self._send_esp32_cmd(self.auto_direction)
                                     self.motor_cmd = self.auto_direction
-                                    self.speed = self.motors._current_speed
+                                    self.speed = self._drive_speed(self.auto_direction)
                                     self._update_reminder(pulsed=True)
                                     self._record_auto_cycle()
                             else:
@@ -1632,6 +1711,27 @@ def add_validation(req: ValidationInput):
         return {"ok": True, "validation_id": val_id}
     except Exception as exc:
         return JSONResponse(status_code=400, content={"error": str(exc)})
+
+
+class ValidationEdit(BaseModel):
+    manual_height: float
+    manual_hue: float
+    notes: str = ""
+
+
+@app.put("/api/validation/{validation_id}")
+def edit_validation(validation_id: int, req: ValidationEdit):
+    try:
+        database.update_validation_reading(validation_id, req.manual_height, req.manual_hue, req.notes)
+        return {"ok": True}
+    except ValueError as exc:
+        return _bad_request(exc)
+
+
+@app.delete("/api/validation/{validation_id}")
+def remove_validation(validation_id: int):
+    database.delete_validation_reading(validation_id)
+    return {"ok": True}
 
 
 @app.get("/api/validation/export.csv")

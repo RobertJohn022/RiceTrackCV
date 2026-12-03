@@ -4,10 +4,20 @@
 # ==============================================================================
 # Turns the Raspberry Pi onboard Wi-Fi into an Access Point so you can control
 # the rover from your smartphone or tablet in remote fields without a router.
+#
+# !! OLD SETUP - DO NOT USE WITH THE CURRENT ROVER !!
+# The ESP32 now hosts the "RiceTrack-Rover" network (192.168.4.1) and the Pi
+# joins it as a client (192.168.4.50) via connect_to_esp32_ap.sh. Running this
+# script makes the Pi start a SECOND network with the same name and address,
+# and the Pi will lose its link to the ESP32. Kept only for bench testing
+# without the ESP32.
 # ==============================================================================
 
 SSID="RiceTrack-Rover"
 PASSWORD="ricetrack123"
+
+read -r -p "This replaces the ESP32 Wi-Fi link (see the note at the top). Continue? [y/N] " answer
+case "$answer" in [yY]*) ;; *) echo "Cancelled."; exit 0 ;; esac
 
 echo "========================================================"
 echo "🌾 Configuring In-Field Wi-Fi Hotspot: $SSID"

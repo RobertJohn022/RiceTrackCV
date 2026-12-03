@@ -23,8 +23,8 @@ DB_PATH = Path(__file__).resolve().parent / "ricetrack.db"
 AUTO_DRIVE_JSON_PATH = Path(__file__).resolve().parent / "auto_drive_path.json"
 FARM_CAPTURES_DIR = Path(__file__).resolve().parent / "farm_captures"   # older builds saved here
 # Every capture is saved as image files, one folder per day:
-#   captures/2026-11-21/Plot1-03.jpg            full quality, as the camera took it
-#   captures/2026-11-21/Plot1-03_segmented.jpg  smaller copy with the leaf pixels marked
+#   captures/2026-11-21/2026-11-21-03.jpg            full quality, as the camera took it
+#   captures/2026-11-21/2026-11-21-03_segmented.jpg  smaller copy with the leaf pixels marked
 CAPTURES_DIR = Path(__file__).resolve().parent / "captures"
 FULL_JPEG_QUALITY = 95
 SEGMENTED_MAX_WIDTH, SEGMENTED_JPEG_QUALITY = 960, 70
@@ -371,7 +371,7 @@ def recompute_variety_statuses(variety_id: int) -> int:
 
         vals = conn.execute(
             """
-            SELECT v.id, v.manual_height, v.manual_hue
+            SELECT v.id, v.manual_height, v.manual_hue, r.avg_height, r.avg_hue
             FROM validation_readings AS v JOIN records AS r ON r.id = v.record_id
             WHERE r.variety_id = ?
             """,
@@ -382,9 +382,10 @@ def recompute_variety_statuses(variety_id: int) -> int:
             c_score, h_score, h_idx = _health_index_scores(mh, mhue, colour, height_rng)
             conn.execute(
                 "UPDATE validation_readings SET color_score = ?, height_score = ?, "
-                "health_index = ?, status = ? WHERE id = ?",
+                "health_index = ?, status = ?, height_error = ?, hue_error = ? WHERE id = ?",
                 (c_score, h_score, h_idx,
-                 compute_test_status(mh, mhue, colour, height_rng), row["id"]),
+                 compute_test_status(mh, mhue, colour, height_rng),
+                 abs(float(row["avg_height"]) - mh), abs(float(row["avg_hue"]) - mhue), row["id"]),
             )
     return len(recs)
 
@@ -453,17 +454,56 @@ def record_file(rel_path):
     return path
 
 
-def _next_id(conn, plot: str) -> str:
-    """Record IDs look like "<plot>-03". Spaces and symbols in a plot name are
-    dropped ("Plot 1" -> "Plot1-03"), and a number already used is skipped,
-    since records can move between plots when plots are edited."""
-    prefix = "".join(ch for ch in plot if ch.isalnum() or ch == "-") or "R"
-    n = conn.execute("SELECT COUNT(*) FROM records WHERE id LIKE ?", (prefix + "-%",)).fetchone()[0]
+def _next_id(conn, captured_at: str) -> str:
+    """Record IDs are the capture date plus a number for that day:
+    2026-11-23-01, 2026-11-23-02, ... A number already used is skipped."""
+    day = str(captured_at)[:10]
+    n = conn.execute("SELECT COUNT(*) FROM records WHERE id LIKE ?", (day + "-%",)).fetchone()[0]
     while True:
         n += 1
-        candidate = f"{prefix}-{n:02d}"
+        candidate = f"{day}-{n:02d}"
         if not conn.execute("SELECT 1 FROM records WHERE id = ?", (candidate,)).fetchone():
             return candidate
+
+
+def _rename_records_to_date_ids(conn) -> int:
+    """One-time switch from plot-based IDs (A-01-03, Plot1-03) to date-based
+    IDs (2026-11-23-03): renumber each day's records in capture order, update
+    every table that points at them, and rename their image files."""
+    rows = conn.execute("SELECT id, captured_at, file_path, seg_path FROM records "
+                        "ORDER BY captured_at, rowid").fetchall()
+    per_day, renames = {}, []
+    for r in rows:
+        day = str(r["captured_at"])[:10]
+        per_day[day] = per_day.get(day, 0) + 1
+        new_id = f"{day}-{per_day[day]:02d}"
+        if new_id != r["id"]:
+            renames.append((r, new_id))
+    # Two passes through temporary IDs so a new ID never collides with an old one.
+    for r, new_id in renames:
+        conn.execute("UPDATE records SET id = ? WHERE id = ?", ("tmp:" + new_id, r["id"]))
+        for table in ("validation_readings", "auto_drive_cycles"):
+            conn.execute(f"UPDATE {table} SET record_id = ? WHERE record_id = ?",
+                         ("tmp:" + new_id, r["id"]))
+    for r, new_id in renames:
+        conn.execute("UPDATE records SET id = ? WHERE id = ?", (new_id, "tmp:" + new_id))
+        for table in ("validation_readings", "auto_drive_cycles"):
+            conn.execute(f"UPDATE {table} SET record_id = ? WHERE record_id = ?",
+                         (new_id, "tmp:" + new_id))
+        # Image files: <old id>.jpg -> <new id>.jpg (same folder)
+        for col in ("file_path", "seg_path"):
+            old_path = record_file(r[col])
+            if old_path is None:
+                continue
+            new_name = old_path.name.replace(r["id"], new_id, 1)
+            new_path = old_path.with_name(new_name)
+            try:
+                old_path.rename(new_path)
+                rel = new_path.relative_to(CAPTURES_DIR.parent.resolve()).as_posix()
+                conn.execute(f"UPDATE records SET {col} = ? WHERE id = ?", (rel, new_id))
+            except OSError as exc:
+                print(f"[RiceTrack] Could not rename {old_path}: {exc}")
+    return len(renames)
 
 
 def insert_record(record: dict) -> str:
@@ -507,7 +547,7 @@ def insert_record(record: dict) -> str:
     record["variety_name"] = variant
 
     with _connect() as conn:
-        record_id = _next_id(conn, plot)
+        record_id = _next_id(conn, captured_at)
 
         file_path_rel, seg_path_rel = save_capture_images(
             record_id, captured_at, record.get("raw_bgr"), record.get("seg_bgr"), image_bytes)
@@ -605,6 +645,51 @@ def distinct_months() -> list:
     return [row[0] for row in rows if row[0]]
 
 
+def _clean_reading(manual_height, manual_hue) -> tuple[float, float]:
+    try:
+        manual_height = float(manual_height)
+        manual_hue = float(manual_hue)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Manual height and hue must be numeric.") from exc
+    if not math.isfinite(manual_height) or not math.isfinite(manual_hue):
+        raise ValueError("Manual height and hue must be finite values.")
+    if not (0.0 <= manual_hue <= 179.0):
+        raise ValueError("Manual hue must be between 0 and 179.")
+    if manual_height <= 0.0:
+        raise ValueError("Manual height must be greater than 0 cm.")
+    return manual_height, manual_hue
+
+
+def _reading_values(conn, record_id, manual_height, manual_hue) -> dict:
+    """Errors, scores and status of a manual reading against its CV record,
+    scored with the variety the record was captured under."""
+    cv_row = conn.execute(
+        """
+        SELECT r.avg_height, r.avg_hue, v.*
+        FROM records AS r LEFT JOIN varieties AS v ON v.id = r.variety_id
+        WHERE r.id = ?
+        """,
+        (record_id,),
+    ).fetchone()
+    if cv_row is None:
+        raise ValueError(f"CV record {record_id} was not found.")
+    if cv_row["hue_lo"] is not None:
+        colour = _row_colour(cv_row)
+        height_rng = (cv_row["height_lo"], cv_row["height_hi"])
+    else:
+        colour, height_rng = _colour(), STANDARDS["height"]
+    color_score, height_score, health_index = _health_index_scores(
+        manual_height, manual_hue, colour, height_rng)
+    return {
+        "height_error": abs(float(cv_row["avg_height"]) - manual_height),
+        "hue_error": abs(float(cv_row["avg_hue"]) - manual_hue),
+        "color_score": color_score,
+        "height_score": height_score,
+        "health_index": health_index,
+        "status": compute_test_status(manual_height, manual_hue, colour, height_rng),
+    }
+
+
 def insert_validation_reading(
     record_id: str,
     manual_height: float,
@@ -612,45 +697,9 @@ def insert_validation_reading(
     notes: str = "",
 ) -> int:
     """Store one manual/reference measurement linked to a CV record."""
-    try:
-        manual_height = float(manual_height)
-        manual_hue = float(manual_hue)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Manual height and hue must be numeric.") from exc
-
-    if not math.isfinite(manual_height) or not math.isfinite(manual_hue):
-        raise ValueError("Manual height and hue must be finite values.")
-    if not (0.0 <= manual_hue <= 179.0):
-        raise ValueError("Manual hue must be between 0 and 179.")
-    if manual_height <= 0.0:
-        raise ValueError("Manual height must be greater than 0 cm.")
-
+    manual_height, manual_hue = _clean_reading(manual_height, manual_hue)
     with _connect() as conn:
-        cv_row = conn.execute(
-            """
-            SELECT r.avg_height, r.avg_hue, v.*
-            FROM records AS r LEFT JOIN varieties AS v ON v.id = r.variety_id
-            WHERE r.id = ?
-            """,
-            (record_id,),
-        ).fetchone()
-        if cv_row is None:
-            raise ValueError(f"CV record {record_id} was not found.")
-
-        # Score the reading against the variety the record was captured under.
-        if cv_row["hue_lo"] is not None:
-            colour = _row_colour(cv_row)
-            height_rng = (cv_row["height_lo"], cv_row["height_hi"])
-        else:
-            colour, height_rng = _colour(), STANDARDS["height"]
-
-        color_score, height_score, health_index = _health_index_scores(
-            manual_height, manual_hue, colour, height_rng
-        )
-        height_error = abs(float(cv_row["avg_height"]) - manual_height)
-        hue_error = abs(float(cv_row["avg_hue"]) - manual_hue)
-        status = compute_test_status(manual_height, manual_hue, colour, height_rng)
-
+        v = _reading_values(conn, record_id, manual_height, manual_hue)
         cursor = conn.execute(
             """
             INSERT INTO validation_readings
@@ -659,22 +708,39 @@ def insert_validation_reading(
                  health_index, status, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (
-                record_id,
-                datetime.now().isoformat(timespec="seconds"),
-                manual_height,
-                manual_hue,
-                height_error,
-                hue_error,
-                color_score,
-                height_score,
-                health_index,
-                status,
-                notes.strip(),
-            ),
+            (record_id, datetime.now().isoformat(timespec="seconds"), manual_height, manual_hue,
+             v["height_error"], v["hue_error"], v["color_score"], v["height_score"],
+             v["health_index"], v["status"], (notes or "").strip()),
         )
         last_id = cursor.lastrowid
         return int(last_id) if last_id is not None else 0
+
+
+def update_validation_reading(validation_id: int, manual_height, manual_hue, notes: str = "") -> None:
+    """Change a manual reading; errors, scores and status are worked out again."""
+    manual_height, manual_hue = _clean_reading(manual_height, manual_hue)
+    with _connect() as conn:
+        row = conn.execute("SELECT record_id FROM validation_readings WHERE id = ?",
+                           (int(validation_id),)).fetchone()
+        if row is None:
+            raise ValueError("That validation reading no longer exists.")
+        v = _reading_values(conn, row["record_id"], manual_height, manual_hue)
+        conn.execute(
+            """
+            UPDATE validation_readings SET manual_height = ?, manual_hue = ?, height_error = ?,
+                hue_error = ?, color_score = ?, height_score = ?, health_index = ?, status = ?,
+                notes = ?
+            WHERE id = ?
+            """,
+            (manual_height, manual_hue, v["height_error"], v["hue_error"], v["color_score"],
+             v["height_score"], v["health_index"], v["status"], (notes or "").strip(),
+             int(validation_id)),
+        )
+
+
+def delete_validation_reading(validation_id: int) -> None:
+    with _connect() as conn:
+        conn.execute("DELETE FROM validation_readings WHERE id = ?", (int(validation_id),))
 
 
 def fetch_validation_pairs() -> list:
@@ -1238,6 +1304,14 @@ def _seed_and_migrate() -> bool:
             conn.execute(
                 "INSERT INTO app_settings (key, value) VALUES ('migration.thumbnail_files', ?)",
                 (json.dumps(now),))
+
+        # Date-based record IDs (2026-11-23-01) instead of plot-based ones.
+        if not conn.execute(
+                "SELECT 1 FROM app_settings WHERE key = 'migration.date_ids'").fetchone():
+            if _rename_records_to_date_ids(conn):
+                changed = True
+            conn.execute("INSERT INTO app_settings (key, value) VALUES ('migration.date_ids', ?)",
+                         (json.dumps(now),))
 
         # Persist the rover settings the first time so later edits have a row.
         for key, (kind, default, _lo, _hi) in ROVER_SETTINGS.items():

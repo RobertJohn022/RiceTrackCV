@@ -315,7 +315,7 @@
       flex-direction: column;
       gap: 12px;
     }
-    .card-title { font-size: 16px; font-weight: 700; }
+    .card-title { font-size: 16px; font-weight: 700; margin: 0; }
 
     .inset-box {
       background: var(--inset);
@@ -388,14 +388,15 @@
     .btn.small { min-block-size: 32px; padding: 4px 10px; font-size: 12px; }
     .btn.wide { width: 100%; }
 
-    select, input[type="text"], input[type="number"] {
+    /* Form controls share the button size: 38 px tall, 10 px corners. */
+    select, input[type="text"], input[type="number"], textarea {
       background: var(--bg);
       border: 1px solid var(--line);
-      border-radius: 8px;
+      border-radius: 10px;
       padding: 7px 10px;
       color: var(--text);
       font-size: 13px;
-      min-block-size: 36px;
+      min-block-size: 38px;
     }
     select { cursor: pointer; }
     select:hover, input[type="text"]:hover, input[type="number"]:hover { border-color: var(--line-strong); }
@@ -537,7 +538,7 @@
       color: var(--good);
       font-size: 10px;
       font-weight: 700;
-      text-transform: uppercase;
+
       letter-spacing: 0.04em;
     }
     .survey-step-tag.next { background: var(--inset); color: var(--muted); }
@@ -711,7 +712,7 @@
     .map-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .map-count { font-size: 12px; color: var(--muted); font-weight: 600; }
     .map-body { flex: 1; display: flex; gap: 12px; min-height: 420px; }
-    .map-box { flex: 1; min-height: 420px; border-radius: 12px; background: #1f2421; }
+    .map-box { flex: 1; min-height: 420px; border-radius: 14px; background: #1f2421; }
     .map-panel { width: 300px; flex-shrink: 0; gap: 8px; overflow-y: auto; }
     .map-panel[hidden], #plotDetails[hidden], #plotForm[hidden] { display: none !important; }
     #plotDetails, #plotForm { display: flex; flex-direction: column; gap: 8px; }
@@ -720,7 +721,7 @@
     .map-panel-actions .grow { flex: 1; }
     .map-panel input[type="text"], .map-panel select, .map-panel textarea {
       width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--line);
-      border-radius: 8px; padding: 7px 9px; font: inherit;
+      border-radius: 10px; padding: 7px 9px; font: inherit;
     }
     .map-panel textarea { resize: vertical; font-family: ui-monospace, monospace; font-size: 12px; }
     .map-sub { font-size: 13px; font-weight: 700; margin: 8px 0 0; }
@@ -731,6 +732,7 @@
       cursor: pointer; text-align: left;
     }
     .map-capture:hover { border-color: var(--muted); }
+    .map-capture:active, .shortcut-key:active { background: var(--press); }
     .map-legend { display: flex; gap: 18px; font-size: 12px; color: var(--muted); font-weight: 600; flex-wrap: wrap; }
     .legend-pin { background: #3fb950; box-shadow: 0 0 0 2px #ffffff; }
     .legend-line { display: inline-block; width: 18px; border-top: 2px dashed #58a6ff; margin-right: 5px; vertical-align: 3px; }
@@ -777,7 +779,7 @@
     .rec-edit[hidden] { display: none; }
     .rec-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
     .rec-edit select, .rec-edit input {
-      background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+      background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
       padding: 7px 9px; font: inherit;
     }
     .rec-edit .rec-actions { grid-column: 1 / -1; }
@@ -797,6 +799,8 @@
     .metric-label { font-size: 11px; font-weight: 600; color: var(--muted); }
     .metric-value { font-size: 22px; font-weight: 700; margin-top: 4px; }
     .val-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .val-actions { white-space: nowrap; text-align: right; }
+    .val-actions .btn + .btn { margin-left: 4px; }
     .val-table th {
       text-align: left;
       padding: 9px 12px;
@@ -819,7 +823,7 @@
     .lcc-check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-weight: 600; cursor: pointer; }
     .std-num {
       width: 64px; padding: 6px 4px; text-align: center; font-weight: 700;
-      background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+      background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
     }
     .std-num::-webkit-inner-spin-button, .std-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
     .std-num { -moz-appearance: textfield; }
@@ -841,7 +845,7 @@
     .variety-label { font-size: 12px; font-weight: 700; color: var(--muted); }
     .variety-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
     .variety-actions .grow { flex: 1; }
-    .std-title { font-size: 15px; font-weight: 700; margin: 0; }
+    .std-title { font-size: 16px; font-weight: 700; margin: 0; }   /* same as .card-title */
     .std-range { display: flex; align-items: center; gap: 8px; }
     .std-to { color: var(--muted); font-weight: 600; }
     .std-unit { color: var(--muted); font-weight: 700; min-width: 22px; }
@@ -1025,7 +1029,7 @@
   <!-- Settings dialog -->
   <dialog id="settingsDialog" class="app-dialog" aria-labelledby="settingsDialogTitle">
     <div class="dialog-header">
-      <h2 id="settingsDialogTitle" style="font-size:16px; font-weight:700;">Settings</h2>
+      <h2 id="settingsDialogTitle" class="card-title">Settings</h2>
       <button type="button" class="btn small" aria-label="Close settings" onclick="closeSettingsDialog()">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
       </button>
@@ -1153,7 +1157,7 @@
         <!-- Left: camera -->
         <div class="card">
           <div class="cam-head">
-            <span class="chip gray" id="sourceChip">No Camera</span>
+            <span class="chip gray" id="sourceChip">No camera</span>
             <span class="chip gray" id="statusChip">No image</span>
           </div>
 
@@ -1168,7 +1172,7 @@
           <div class="cam-controls" role="group" aria-label="Camera controls">
             <button type="button" class="btn" id="liveViewToggleBtn" onclick="toggleLiveView()" title="Show the rover camera feed in this display">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3z"/></svg>
-              <span id="liveViewLabel">Start Live View</span>
+              <span id="liveViewLabel">Start live view</span>
             </button>
 
             <select id="camSelector" aria-label="Camera source" title="Camera source" onchange="changeCamera(this.value)">
@@ -1220,7 +1224,7 @@
               <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
                 <button type="button" class="btn" id="uploadBtn" onclick="onUploadBtnClick()">
                   <svg class="icon" id="uploadBtnIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
-                  <span id="uploadBtnLabel">Upload Photo</span>
+                  <span id="uploadBtnLabel">Upload photo</span>
                 </button>
                 <button type="button" class="btn primary" id="captureBtn" onclick="onCaptureBtnClick()">Capture</button>
               </div>
@@ -1435,10 +1439,10 @@
     <!-- TAB 3: RECORDS -->
     <section class="tab-pane" id="tab-records">
       <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-        <select id="recMonthFilter" onchange="loadRecords()"><option value="All">All Months</option></select>
-        <select id="recPlotFilter" onchange="loadRecords()"><option value="All">All Plots</option></select>
-        <select id="recVariantFilter" onchange="loadRecords()"><option value="All">All Variants</option></select>
-        <select id="recStatusFilter" onchange="loadRecords()"><option value="All">All Statuses</option></select>
+        <select id="recMonthFilter" onchange="loadRecords()"><option value="All">All months</option></select>
+        <select id="recPlotFilter" onchange="loadRecords()"><option value="All">All plots</option></select>
+        <select id="recVariantFilter" onchange="loadRecords()"><option value="All">All varieties</option></select>
+        <select id="recStatusFilter" onchange="loadRecords()"><option value="All">All statuses</option></select>
         <div style="flex:1;"></div>
         <a href="/api/records/export.csv" class="btn">Export CSV</a>
       </div>
@@ -1446,11 +1450,11 @@
       <div class="card" style="flex:1;">
         <div class="rec-header">
           <div>ID</div>
-          <div>CAPTURED</div>
-          <div>PLOT</div>
-          <div>AVG HEIGHT</div>
-          <div>MEDIAN HUE</div>
-          <div>STATUS</div>
+          <div>Captured</div>
+          <div>Plot</div>
+          <div>Avg height</div>
+          <div>Median hue</div>
+          <div>Status</div>
         </div>
         <div class="records-list" id="recordsList"></div>
         <div style="font-size:12px; color:var(--muted); padding-top:4px;">
@@ -1469,30 +1473,30 @@
       <div class="metrics-grid">
         <div class="metric-card">
           <div class="metric-label">Height MAE</div>
-          <div class="metric-value" id="valHeightMae">--</div>
+          <div class="metric-value" id="valHeightMae">—</div>
         </div>
         <div class="metric-card">
           <div class="metric-label">Height RMSE</div>
-          <div class="metric-value" id="valHeightRmse">--</div>
+          <div class="metric-value" id="valHeightRmse">—</div>
         </div>
         <div class="metric-card">
           <div class="metric-label">Median hue MAE</div>
-          <div class="metric-value" id="valHueMae">--</div>
+          <div class="metric-value" id="valHueMae">—</div>
         </div>
         <div class="metric-card">
           <div class="metric-label">Median hue RMSE</div>
-          <div class="metric-value" id="valHueRmse">--</div>
+          <div class="metric-value" id="valHueRmse">—</div>
         </div>
       </div>
 
-      <div style="font-size:12px; color:var(--muted);">
-        Validation uses the configured LCC thresholds. CV Hue is the median of segmented pixels; CIELAB is stored as supporting color data.
-      </div>
 
       <div class="card" style="flex:1;">
         <div class="kv-row">
-          <span style="font-size:16px; font-weight:700;">Paired Field Measurements</span>
-          <button class="btn primary" onclick="openValidationModal()">+ Add Manual Reading</button>
+          <h2 class="card-title">Paired field measurements</h2>
+          <button type="button" class="btn primary" onclick="openValidationModal()">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Add reading</span>
+          </button>
         </div>
         <div style="overflow-x:auto;">
           <table class="val-table">
@@ -1506,6 +1510,7 @@
                 <th>Ref hue</th>
                 <th>Hue err</th>
                 <th>Status</th>
+                <th></th>
               </tr>
             </thead>
             <tbody id="valTableBody"></tbody>
@@ -1614,20 +1619,17 @@
   <!-- Manual Validation Modal -->
   <div class="modal-backdrop" id="valModal">
     <div class="modal-card">
-      <div style="font-size:16px; font-weight:700;">Add Manual Validation Reading</div>
-      <div style="font-size:12px; color:var(--muted);">
-        Enter a reference measurement for an existing CV record. Reference values are stored in the validation table without modifying the original record.
-      </div>
+      <h2 class="card-title" id="valModalTitle">Add manual reading</h2>
       <div class="kv-row">
-        <span class="kv-label">CV Record</span>
+        <span class="kv-label">Record</span>
         <select id="modalRecordSelect" style="width:68%;"></select>
       </div>
       <div class="kv-row">
-        <span class="kv-label">Reference Height (cm)</span>
+        <span class="kv-label">Reference height (cm)</span>
         <input type="number" id="modalManualHeight" step="0.5" min="1" max="300" value="99.5" style="width:140px;" />
       </div>
       <div class="kv-row">
-        <span class="kv-label">Reference Hue (0–179)</span>
+        <span class="kv-label">Reference hue (0–179)</span>
         <input type="number" id="modalManualHue" step="1" min="0" max="179" value="58.5" style="width:140px;" />
       </div>
       <div class="kv-row">
@@ -1636,7 +1638,7 @@
       </div>
       <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:6px;">
         <button class="btn" onclick="closeValidationModal()">Cancel</button>
-        <button class="btn primary" onclick="submitValidationReading()">Save Reading</button>
+        <button class="btn primary" id="valModalSave" onclick="submitValidationReading()">Save</button>
       </div>
     </div>
   </div>
@@ -1645,7 +1647,7 @@
     let state = {
       activeTab: "control",
       liveOverlay: false,      // segmentation overlay (camera controls under the preview)
-      liveActive: false,       // live view is off until "Start Live View" is pressed
+      liveActive: false,       // live view is off until "Start live view" is pressed
       camConnected: false,
       imuOk: false,
       roll: 0, pitch: 0, yaw: 0,
@@ -1844,13 +1846,13 @@
         still.style.display = "none";
         ph.style.display = "none";
         vp.classList.add("has-image");
-        label.textContent = "Stop Live View";
+        label.textContent = "Stop live view";
         return;
       }
 
       if (live.src) live.removeAttribute("src");   // closes the MJPEG connection
       live.style.display = "none";
-      label.textContent = "Start Live View";
+      label.textContent = "Start live view";
 
       if (state.image) {
         const showSeg = state.showingSegmented && state.image.segmentedUrl;
@@ -1898,7 +1900,7 @@
     function refreshSourceChip() {
       if (state.image) return;
       if (state.camConnected) setChip("sourceChip", "Camera Active", "green");
-      else setChip("sourceChip", "No Camera", "gray");
+      else setChip("sourceChip", "No camera", "gray");
     }
 
     function isTilted() {
@@ -3172,10 +3174,10 @@
         } catch (e) { /* the edit form will say there are none */ }
       }
 
-      populateFilter("recMonthFilter", data.filters.months, "All Months");
-      populateFilter("recPlotFilter", data.filters.plots, "All Plots");
-      populateFilter("recVariantFilter", data.filters.variants, "All Variants");
-      populateFilter("recStatusFilter", data.filters.statuses, "All Statuses");
+      populateFilter("recMonthFilter", data.filters.months, "All months");
+      populateFilter("recPlotFilter", data.filters.plots, "All plots");
+      populateFilter("recVariantFilter", data.filters.variants, "All varieties");
+      populateFilter("recStatusFilter", data.filters.statuses, "All statuses");
 
       const container = document.getElementById("recordsList");
       container.innerHTML = "";
@@ -3193,7 +3195,7 @@
         const isHealthy = r.status === "Healthy";
         const chipClass = isHealthy ? "green" : "red";
         const chipText = isHealthy ? "Healthy" : "Inspect";
-        const labStr = r.lab_l != null ? `${r.lab_l.toFixed(1)} / ${r.lab_a.toFixed(1)} / ${r.lab_b.toFixed(1)}` : "--";
+        const labStr = r.lab_l != null ? `${r.lab_l.toFixed(1)} / ${r.lab_a.toFixed(1)} / ${r.lab_b.toFixed(1)}` : "—";
         // Nothing measures plant height yet; don't present the placeholder as data.
         const heightMeasured = r.height_measured !== false;
         const heightShort = heightMeasured ? `${r.avg_height.toFixed(1)} cm` : "Not measured";
@@ -3217,8 +3219,8 @@
             <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
               <div class="kv-row"><span class="kv-label">Captured</span><span class="kv-val">${r.captured_full}</span></div>
               <div class="kv-row"><span class="kv-label">Plot</span><span class="kv-val">${r.plot}${r.manual ? " (set by hand)" : ""}</span></div>
-              <div class="kv-row"><span class="kv-label">Variant</span><span class="kv-val">${r.variant}</span></div>
-              <div class="kv-row"><span class="kv-label">GPS</span><span class="kv-val" style="color:var(--good);">${r.gps || "No fix"}</span></div>
+              <div class="kv-row"><span class="kv-label">Variety</span><span class="kv-val">${r.variant}</span></div>
+              <div class="kv-row"><span class="kv-label">GPS</span><span class="kv-val"${r.gps ? "" : ' style="color:var(--muted);"'}>${r.gps || "No fix"}</span></div>
             </div>
             <div style="flex:1; display:flex; flex-direction:column; gap:6px;">
               <div class="kv-row"><span class="kv-label">Median hue</span><span class="kv-val">${r.avg_hue.toFixed(1)} · ${r.leaf_report}</span></div>
@@ -3352,18 +3354,19 @@
       chip.textContent = `${m.n} paired samples`;
       chip.className = "chip " + (m.n > 0 ? "green" : "gray");
 
-      document.getElementById("valHeightMae").textContent = m.height_mae != null ? `${m.height_mae.toFixed(2)} cm` : "--";
-      document.getElementById("valHeightRmse").textContent = m.height_rmse != null ? `${m.height_rmse.toFixed(2)} cm` : "--";
-      document.getElementById("valHueMae").textContent = m.hue_mae != null ? `${m.hue_mae.toFixed(2)}` : "--";
-      document.getElementById("valHueRmse").textContent = m.hue_rmse != null ? `${m.hue_rmse.toFixed(2)}` : "--";
+      document.getElementById("valHeightMae").textContent = m.height_mae != null ? `${m.height_mae.toFixed(2)} cm` : "—";
+      document.getElementById("valHeightRmse").textContent = m.height_rmse != null ? `${m.height_rmse.toFixed(2)} cm` : "—";
+      document.getElementById("valHueMae").textContent = m.hue_mae != null ? `${m.hue_mae.toFixed(2)}` : "—";
+      document.getElementById("valHueRmse").textContent = m.hue_rmse != null ? `${m.hue_rmse.toFixed(2)}` : "—";
 
       const tbody = document.getElementById("valTableBody");
       tbody.innerHTML = "";
       if (!data.rows.length) {
-        tbody.innerHTML = `<tr><td colspan="8" style="text-align:center; color:var(--muted); padding:24px;">No validation pairs yet. Add a manual reading to begin testing.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:var(--muted); padding:24px;">No validation pairs yet. Add a manual reading to begin testing.</td></tr>`;
         return;
       }
 
+      valState.rows = {};
       data.rows.forEach(r => {
         const tr = document.createElement("tr");
         // No CV height was measured for this record, so there is no height error.
@@ -3380,23 +3383,61 @@
           <td>${r.manual_hue.toFixed(1)}</td>
           <td style="font-weight:700; color:${hueErrCol};">${r.hue_error.toFixed(1)}</td>
           <td style="font-weight:700; color:${stCol};">${r.status}</td>
+          <td class="val-actions">
+            <button type="button" class="btn small" onclick="openValidationModal(${r.validation_id})">Edit</button>
+            <button type="button" class="btn small" onclick="deleteValidation(${r.validation_id})">Delete</button>
+          </td>
         `;
+        valState.rows[r.validation_id] = r;
         tbody.appendChild(tr);
       });
     }
 
-    async function openValidationModal() {
-      const res = await fetch("/api/records");
-      const data = await res.json();
+    // Add (no id) or edit (a validation id) a manual reading in the same dialog.
+    const valState = { rows: {}, editId: null };
+
+    async function openValidationModal(validationId) {
+      const editing = validationId !== undefined && valState.rows[validationId];
+      valState.editId = editing ? validationId : null;
       const sel = document.getElementById("modalRecordSelect");
       sel.innerHTML = "";
-      data.records.forEach(r => {
-        const opt = document.createElement("option");
-        opt.value = r.id;
-        opt.textContent = `${r.id} · ${r.plot} · median hue ${r.avg_hue.toFixed(1)}`;
-        sel.appendChild(opt);
-      });
+      if (editing) {
+        const r = valState.rows[validationId];
+        sel.innerHTML = `<option value="${escapeHtml(r.record_id)}">${escapeHtml(r.record_id)} · ${escapeHtml(r.plot)}</option>`;
+        sel.disabled = true;           // a reading stays with its record
+        document.getElementById("modalManualHeight").value = r.manual_height;
+        document.getElementById("modalManualHue").value = r.manual_hue;
+        document.getElementById("modalNotes").value = r.notes || "";
+      } else {
+        const res = await fetch("/api/records");
+        const data = await res.json();
+        data.records.forEach(r => {
+          const opt = document.createElement("option");
+          opt.value = r.id;
+          opt.textContent = `${r.id} · ${r.plot} · median hue ${r.avg_hue.toFixed(1)}`;
+          sel.appendChild(opt);
+        });
+        sel.disabled = false;
+        document.getElementById("modalManualHeight").value = 99.5;
+        document.getElementById("modalManualHue").value = 58.5;
+        document.getElementById("modalNotes").value = "";
+      }
+      document.getElementById("valModalTitle").textContent =
+        editing ? "Edit manual reading" : "Add manual reading";
+      document.getElementById("valModalSave").textContent = "Save";
       document.getElementById("valModal").classList.add("show");
+    }
+
+    async function deleteValidation(validationId) {
+      const r = valState.rows[validationId];
+      if (!r || !confirm(`Delete the manual reading for ${r.record_id}? This cannot be undone.`)) return;
+      try {
+        await stdFetch(`/api/validation/${validationId}`, { method: "DELETE" });
+        loadValidation();
+        announceStatus("Validation reading deleted");
+      } catch (e) {
+        alert(e.message);
+      }
     }
 
     function closeValidationModal() {
@@ -3410,8 +3451,9 @@
         manual_hue: parseFloat(document.getElementById("modalManualHue").value),
         notes: document.getElementById("modalNotes").value
       };
-      const res = await fetch("/api/validation", {
-        method: "POST",
+      const editing = valState.editId !== null;
+      const res = await fetch(editing ? `/api/validation/${valState.editId}` : "/api/validation", {
+        method: editing ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
