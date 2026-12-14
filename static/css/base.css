@@ -1,0 +1,234 @@
+/* ========================================
+   VARIABLES
+   ======================================== */
+:root {
+  color-scheme: dark;
+  --bg: #151515;
+  --card: #1a1a19;
+  --card-alt: #212120;
+  --inset: #151515;
+  --line: #2d2d2d;
+  --line-strong: #3a3a39;
+  --hover: #242423;
+  --press: #2c2c2b;
+  --text: #f0efec;
+  --muted: #b9b8ae;
+  --green: #3b6d11;
+  --green-hover: #4a8516;
+  --green-press: #315c0e;
+  --green-dark: #27500a;
+  --good: #12a812;
+  --good-bg: #11260f;
+  --good-line: #1d4a1a;
+  --red-bg: #3c0e0e;
+  --red-text: #ec7e7e;
+  --red-line: #5a1c1c;
+  --red-pin: #a32d2d;
+  --warn-bg: #311a00;
+  --warn-text: #d89400;
+  --warn-line: #4a2c00;
+  --blue-bg: #032042;
+  --blue-text: #6b9fdc;
+  --blue: #378add;
+  --focus-ring: #8fbf5a;
+}
+
+/* ========================================
+   RESET
+   ======================================== */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+}
+html { font-size: 16px; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  min-block-size: 100dvb;
+  display: flex;
+  padding: 0;
+  gap: 0;
+  overflow-x: hidden;
+  font-size: 13px;
+}
+
+/* ========================================
+   ICONS
+   ======================================== */
+svg.icon {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ========================================
+   ACCESSIBILITY
+   ======================================== */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+.skip-link:focus {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 9999;
+  background: #ffffff;
+  color: #163b04;
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-weight: 700;
+  text-decoration: none;
+}
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* ========================================
+   CARDS
+   ======================================== */
+.card {
+  background: var(--card);
+  border-radius: 14px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.card-title { font-size: 16px; font-weight: 700; margin: 0; }
+.inset-box {
+  background: var(--inset);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ========================================
+   BUTTONS
+   ======================================== */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-block-size: 38px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: none;
+}
+.btn:hover:not(:disabled) { background: var(--hover); border-color: var(--line-strong); }
+.btn:active:not(:disabled) { background: var(--press); }
+.btn:disabled { color: #818181; cursor: not-allowed; }
+.btn.primary { background: var(--green); color: #ffffff; border-color: var(--green); }
+.btn.primary:hover:not(:disabled) { background: var(--green-hover); border-color: var(--green-hover); }
+.btn.primary:active:not(:disabled) { background: var(--green-press); border-color: var(--green-press); }
+.btn.primary:disabled { background: #293f16; border-color: #293f16; color: #818181; }
+.btn.danger { background: var(--red-bg); color: var(--red-text); border-color: var(--red-line); }
+.btn.danger:hover:not(:disabled) { background: #4a1414; }
+.btn.seg.active { background: var(--green); color: #ffffff; border-color: var(--green); }
+.btn.small { min-block-size: 32px; padding: 4px 10px; font-size: 12px; }
+.btn.wide { width: 100%; }
+
+/* ========================================
+   FORM CONTROLS
+   ======================================== */
+select, input[type="text"], input[type="number"], textarea {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 7px 10px;
+  color: var(--text);
+  font-size: 13px;
+  min-block-size: 38px;
+}
+select { cursor: pointer; }
+select:hover, input[type="text"]:hover, input[type="number"]:hover { border-color: var(--line-strong); }
+select:focus, input:focus { border-color: var(--green-hover); outline: none; }
+input[type="checkbox"] { accent-color: var(--green); width: 16px; height: 16px; cursor: pointer; }
+
+/* ========================================
+   CHIPS
+   ======================================== */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.chip.gray { background: #262625; color: var(--muted); }
+.chip.green { background: var(--good-bg); color: var(--good); }
+.chip.orange { background: var(--warn-bg); color: var(--warn-text); }
+.chip.red { background: var(--red-bg); color: var(--red-text); }
+.chip.blue { background: var(--blue-bg); color: var(--blue-text); }
+
+/* ========================================
+   STATUS BANNERS
+   ======================================== */
+.status-banner {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  border: 1px solid transparent;
+}
+.status-banner.show { display: flex; }
+.status-banner.red { background: var(--red-bg); border-color: var(--red-line); color: var(--red-text); font-weight: 600; }
+.status-banner.green { background: var(--good-bg); border-color: var(--good-line); color: var(--good); }
+.status-banner.blue { background: var(--blue-bg); border-color: #123a66; color: var(--blue-text); }
+.status-banner.orange { background: var(--warn-bg); border-color: var(--warn-line); color: var(--warn-text); }
+.status-banner.gray { background: var(--card); border-color: var(--line); color: var(--muted); }
+
+/* ========================================
+   KEY VALUE ROWS
+   ======================================== */
+.kv-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  padding: 2px 0;
+}
+.kv-label { color: var(--text); }
+.kv-val { color: var(--muted); font-weight: 600; text-align: right; }
+
+/* ========================================
+   ERROR MESSAGE
+   ======================================== */
+.survey-error {
+  font-size: 12px;
+  color: var(--red-text);
+  background: var(--red-bg);
+  border: 1px solid var(--red-line);
+  border-radius: 8px;
+  padding: 8px 10px;
+}

@@ -1,10 +1,17 @@
 """
 esp32_hardware.py
 -----------------
-Unified hardware interface for RiceTrack on the **ESP32-WROOM-32 DevKit V1**,
-communicating with the host PC over Serial USB (115200 baud, newline-delimited
-JSON). The host PC runs the Python/PySide6 UI and handles the USB webcam via
-OpenCV. The ESP32 handles motor PWM, IMU reading, and GPS reading.
+Unified hardware interface for RiceTrack on the **ESP32-WROOM-32 DevKit V1**.
+
+The host is the Raspberry Pi 4B. It runs the FastAPI web app, the OpenCV
+computer vision and the Raspberry Pi Camera Module v2.1 on the CSI ribbon.
+The ESP32 handles motor PWM, the MPU-6050 and the NEO-6M GPS, and hosts the
+Wi-Fi access point the Pi and the operator's phone both join.
+
+There are two command paths to the ESP32 and the web app uses whichever is
+live (see web_app._send_esp32_cmd):
+  1. USB serial, 115200 baud, newline-delimited JSON (this module), and
+  2. the ESP32's own Wi-Fi access point at http://192.168.4.1/cmd.
 
 Complete wiring schematic:
 
@@ -13,10 +20,11 @@ Complete wiring schematic:
    - Power: Buck Converter 24V→5V for ESP32 power via USB or VIN
            → onboard AMS1117 3.3V regulator for ESP32 logic
    - Host connection: USB Serial @ 115200 baud (newline-delimited JSON)
+   - Also hosts Wi-Fi AP "RiceTrack-Rover" at 192.168.4.1 (see the firmware)
 
-2. USB Webcam (Host PC):
-   - Standard USB webcam connected to the host PC (not to the ESP32)
-   - Driven via OpenCV VideoCapture on the host side
+2. Raspberry Pi Camera Module v2.1 (Host, CSI ribbon):
+   - 15-pin CSI-2 ribbon straight into the Raspberry Pi (not to the ESP32)
+   - Driven with Picamera2; a USB webcam is the fallback for PC development
 
 3. NEO-6M GPS Module (ESP32 UART2):
    - TX  → ESP32 GPIO17 (ESP32 TX2 → GPS RX)
@@ -44,26 +52,35 @@ Complete wiring schematic:
    - PWM: 1 kHz frequency, 10-bit resolution (ESP32 LEDC peripheral)
    - High-Current Motor Outputs: M+ / M- (14 AWG) → Left & Right MY1016Z2 24V DC Motors
 
-Serial Protocol (115200 baud, newline-delimited JSON):
+Serial Protocol (115200 baud, newline-delimited JSON). This matches
+ricetrack_esp32_ap_web.ino exactly; anything not listed is not sent.
    Host→ESP32:
        {"c":"m","l":0.65,"r":0.65}   — motor command (signed duty per side)
-       {"c":"s"}                       — emergency stop
-       {"c":"p"}                       — ping / heartbeat
+       {"c":"s"}                     — stop
+       {"c":"t","dir":"left","deg":90} — closed-loop turn
+       {"c":"ry"}                    — zero the yaw reading
+       {"c":"p"}                     — ping / heartbeat
     ESP32→Host:
-        {"t":"i","r":1.2,"p":-0.5,"ok":1}           — IMU data (20Hz)
-        {"t":"g","s":"fix","la":15.67,"lo":120.89,"n":8}  — GPS data (1Hz)
-        {"t":"k",...}                               — pong + link/driver status
-        {"t":"s","l":{...},"r":{...},"host":1,"ha":125,"up":42}
-                                                    — driver/link status (1Hz)
+        {"t":"i","r":1.2,"p":-0.5,"y":12.0,"ok":1}        — IMU (20 Hz)
+        {"t":"g","s":"fix","la":15.67,"lo":120.89,"n":8}  — GPS (1 Hz)
+        {"t":"s","l":{"d":0.75,"dir":"forward"},
+                 "r":{...},"fs":0,"up":42}               — driver state (1 Hz)
+        {"t":"k"}                                        — pong (no payload)
+        {"t":"ack","cmd":"ry"}                           — yaw zeroed
+        {"t":"turn_done","accum":90.4,"target":90.0}     — a turn finished
+        {"t":"fs","stopped":true}                        — command-loss stop
+
+The driver state reports only the duty and direction the ESP32 is driving the
+pins to. A BTS7960 has no feedback wire, so neither the firmware nor this
+module can tell whether a driver or a motor is physically attached.
 """
 
 import json
 import math
 import os
-import struct
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable
 
 import cv2
@@ -169,6 +186,10 @@ class ESP32SerialBridge(QObject):
         self._read_thread: threading.Thread | None = None
         self._last_pong_time = 0.0
         self._last_heartbeat_time = 0.0
+        # Protocol messages decoded on the current connection. Opening a port
+        # proves nothing — a Raspberry Pi's own /dev/ttyAMA0 opens fine — so
+        # "ESP32 present" is only claimed once the board has actually spoken.
+        self._msgs_seen = 0
 
         # Link + per-driver monitoring (reported by ESP32 firmware)
         self._status_lock = threading.Lock()
@@ -178,6 +199,7 @@ class ESP32SerialBridge(QObject):
         self._host_ack_age_ms: int | None = None
         self._left_motor = self._empty_motor_status()
         self._right_motor = self._empty_motor_status()
+        self._failsafe_stopped = False
 
         # Simulation state
         self._sim_timer_imu: QTimer | None = None
@@ -199,9 +221,10 @@ class ESP32SerialBridge(QObject):
 
     @staticmethod
     def _empty_motor_status() -> dict:
+        # "reported" means the ESP32 has told us what it is driving the pins to.
+        # There is no "connected": see the protocol note in the module docstring.
         return {
             "reported": False,
-            "connected": False,
             "enabled": False,
             "duty": 0.0,
             "direction": "stop",
@@ -218,8 +241,7 @@ class ESP32SerialBridge(QObject):
             direction = "stop"
         return {
             "reported": True,
-            "connected": bool(raw.get("c", 0)),
-            "enabled": bool(raw.get("e", 0)),
+            "enabled": abs(duty) > 0.001,
             "duty": round(duty, 3),
             "direction": direction,
         }
@@ -231,6 +253,7 @@ class ESP32SerialBridge(QObject):
         telemetry_age = round(now - last_rx, 1) if last_rx > 0 else None
         telemetry_ok = (
             self._connected
+            and self._msgs_seen > 0
             and last_rx > 0
             and (now - last_rx) <= self.HEARTBEAT_TIMEOUT_S
         )
@@ -240,14 +263,17 @@ class ESP32SerialBridge(QObject):
             host_ack = self._host_ack and telemetry_ok
             host_age = self._host_ack_age_ms
             uptime = self._esp32_uptime_s
+            failsafe = self._failsafe_stopped
         return {
             "esp32_connected": self._connected,
             "simulating": self._simulating,
+            "data_seen": self._msgs_seen > 0,
             "telemetry_ok": telemetry_ok,
             "telemetry_age_s": telemetry_age,
             "host_ack": host_ack,
             "host_age_ms": host_age,
             "esp32_uptime_s": uptime,
+            "failsafe_stopped": failsafe,
             "left": left,
             "right": right,
         }
@@ -309,7 +335,6 @@ class ESP32SerialBridge(QObject):
         duty = max(-1.0, min(1.0, float(duty)))
         return {
             "reported": True,
-            "connected": True,
             "enabled": abs(duty) > 0.001,
             "duty": round(duty, 3),
             "direction": "forward" if duty > 0.001 else "reverse" if duty < -0.001 else "stop",
@@ -383,6 +408,7 @@ class ESP32SerialBridge(QObject):
             self._serial = serial.Serial(port, PINS.bridge_baud, timeout=0.1)
             self._serial.reset_input_buffer()
             time.sleep(0.1)
+            self._msgs_seen = 0
             self._last_pong_time = time.monotonic()
             self._last_heartbeat_time = time.monotonic()
             self._set_connected(True)
@@ -466,6 +492,8 @@ class ESP32SerialBridge(QObject):
                     self._host_ack_age_ms = int(msg.get("ha"))
                 except (TypeError, ValueError):
                     self._host_ack_age_ms = None
+            if "fs" in msg:
+                self._failsafe_stopped = bool(msg.get("fs", 0))
             if "up" in msg:
                 try:
                     self._esp32_uptime_s = int(msg.get("up"))
@@ -486,6 +514,7 @@ class ESP32SerialBridge(QObject):
         msg_type = msg.get("t")
         if msg_type:
             self._last_pong_time = time.monotonic()
+            self._msgs_seen += 1
 
         if msg_type == "i":
             # IMU data: {"t":"i","r":<roll>,"p":<pitch>,"y":<yaw>,"ok":<0|1>}
@@ -932,10 +961,15 @@ class ESP32BTS7960Motors(QObject):
         """Serial link health plus left/right BTS7960 driver status for the web UI."""
         return self._bridge.link_snapshot()
 
-    def execute(self, command: str):
-        """Execute a rover movement command ('forward', 'backward', 'left', 'right', 'stop')."""
+    def execute(self, command: str, force: bool = False):
+        """Execute a rover movement command ('forward', 'backward', 'left', 'right', 'stop').
+
+        force=True re-sends a command the rover is already running. The web app
+        uses it for the keepalive that stops the ESP32's command-loss failsafe
+        from cutting a held drive command (see WebHardwareHub._send_keepalive).
+        """
         cmd = (command or "stop").lower().strip()
-        if cmd == self._current_cmd and cmd != "stop":
+        if cmd == self._current_cmd and cmd != "stop" and not force:
             return  # Already executing this motion; do not disturb motors or spam UART
 
         d_drive = PINS.drive_duty
@@ -974,6 +1008,64 @@ class ESP32BTS7960Motors(QObject):
 # 5. LIVE CAMERA PROVIDER (USB WEBCAM ON HOST PC VIA OPENCV)
 # ==============================================================================
 
+# Full-sensor vertical field of view per Pi camera sensor (degrees).
+_SENSOR_VFOV = {"imx219": 48.8, "imx708": 41.0}   # Camera Module V2.1, Camera Module 3
+
+
+def _vfov_for_sensor(model: str) -> float | None:
+    for key, vfov in _SENSOR_VFOV.items():
+        if key in (model or ""):
+            return vfov
+    return None
+
+
+def _full_view_sensor_mode(picam) -> dict | None:
+    """The smallest sensor mode that still covers the whole sensor (a binned
+    mode), so frames keep the full field of view at a manageable size."""
+    try:
+        modes = [m for m in picam.sensor_modes if m.get("crop_limits") and m.get("size")]
+    except Exception:
+        return None
+    if not modes:
+        return None
+    area = lambda m: m["crop_limits"][2] * m["crop_limits"][3]
+    full = max(area(m) for m in modes)
+    full_view = [m for m in modes if area(m) >= 0.98 * full]
+    return min(full_view, key=lambda m: m["size"][0] * m["size"][1])
+
+
+def _main_size(raw_size, max_width: int = 1640) -> tuple:
+    """Output size with the sensor mode's aspect ratio, at most max_width wide."""
+    w, h = raw_size
+    if w > max_width:
+        h, w = h * max_width / w, max_width
+    return int(w) // 2 * 2, int(h) // 2 * 2
+
+
+def _lock_colour(picam, settle_s: float = 1.5) -> bool:
+    """Fix white balance so the same leaf gives the same hue in every photo.
+
+    Auto white balance re-tints each frame to the scene: two photos of the same
+    field taken seconds apart differed by 10 hue units in testing, more than
+    the gap between LCC Panels 3 and 4. So: let white balance settle in
+    Daylight mode, then freeze those colour gains for the rest of the session.
+    Exposure stays automatic (it changes brightness, not hue).
+    """
+    try:
+        from libcamera import controls
+        picam.set_controls({"AwbEnable": True, "AwbMode": controls.AwbModeEnum.Daylight})
+        time.sleep(settle_s)
+        gains = picam.capture_metadata().get("ColourGains")
+        if not gains:
+            return False
+        picam.set_controls({"AwbEnable": False, "ColourGains": tuple(gains)})
+        print(f"[RiceTrack Camera] White balance locked at gains {gains}")
+        return True
+    except Exception as exc:
+        print(f"[RiceTrack Camera] Could not lock white balance: {exc}")
+        return False
+
+
 class ESP32Camera(QObject):
     """
     Live camera provider for RiceTrack supporting:
@@ -1000,6 +1092,18 @@ class ESP32Camera(QObject):
         self._last_frame_bgr: np.ndarray | None = None
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        # Vertical field of view of the frames this camera delivers, in degrees.
+        # Known only for the Pi camera modules; None means "use the default".
+        self.vfov_deg: float | None = None
+        self.sensor_model: str = ""
+        self.colour_locked = False
+        # What actually opened. `label` is short enough for a status chip;
+        # `detail` carries the sensor, resolution and colour-lock state. The
+        # interface shows these instead of guessing from the device index,
+        # because index 0 is the Pi camera on the rover but the built-in
+        # webcam on a development laptop.
+        self.label: str = "No camera"
+        self.detail: str = ""
 
     @property
     def is_connected(self) -> bool:
@@ -1059,10 +1163,23 @@ class ESP32Camera(QObject):
                 picam = None
                 try:
                     picam = Picamera2()
-                    cfg = picam.create_video_configuration(main={"size": (1280, 720), "format": "BGR888"})
+                    # Use a binned full-sensor mode: the whole field of view, so the
+                    # height maths can use the module's published angle. (A plain
+                    # 1280x720 request may get a cropped mode with a narrower view.)
+                    mode = _full_view_sensor_mode(picam)
+                    raw_size = tuple(mode["size"]) if mode else (1640, 1232)
+                    # Picamera2 "RGB888" is stored as [B, G, R], which is what OpenCV expects.
+                    # ("BGR888" is [R, G, B] and would swap red and blue.)
+                    cfg = picam.create_video_configuration(
+                        main={"size": _main_size(raw_size), "format": "RGB888"},
+                        raw={"size": raw_size},
+                    )
                     picam.configure(cfg)
                     picam.start()
-                    time.sleep(0.1)  # Warm up sensor auto-exposure
+                    self.sensor_model = str(picam.camera_properties.get("Model", "")).lower()
+                    self.vfov_deg = _vfov_for_sensor(self.sensor_model)
+                    # Same colour rendering for every capture: see _lock_colour.
+                    self.colour_locked = _lock_colour(picam)
                     frame = picam.capture_array()
                     if frame is not None and frame.size > 0:
                         self._picam2 = picam
@@ -1070,7 +1187,9 @@ class ESP32Camera(QObject):
                         with self._lock:
                             self._last_frame_bgr = frame
                         h, w = frame.shape[:2]
-                        self._set_state(True, f"Pi Camera v2 CSI ({w}×{h})")
+                        model = self.sensor_model.upper() or "Pi camera"
+                        lock = "colour locked" if self.colour_locked else "auto colour"
+                        self._set_state(True, "Pi camera (CSI)", f"{model} · {w}×{h} · {lock}")
                         self.frame_ready.emit(frame)
                         return True
                 except Exception as e:
@@ -1108,7 +1227,7 @@ class ESP32Camera(QObject):
                         with self._lock:
                             self._last_frame_bgr = frame
                         h, w = frame.shape[:2]
-                        self._set_state(True, f"Camera {idx} ({w}×{h})")
+                        self._set_state(True, f"USB camera {idx}", f"{w}×{h}")
                         self.frame_ready.emit(frame)
                         return True
                 if cap is not None:
@@ -1116,7 +1235,7 @@ class ESP32Camera(QObject):
             except Exception:
                 pass
 
-        self._set_state(False, f"No Camera (Cam {idx})")
+        self._set_state(False, "No camera", f"nothing answered on index {idx}")
         return False
 
     def _release(self, emit_offline: bool = True):
@@ -1129,6 +1248,9 @@ class ESP32Camera(QObject):
                 pass
             self._picam2 = None
             self._is_picam2 = False
+            self.vfov_deg = None
+            self.sensor_model = ""
+            self.colour_locked = False
 
         if self._cv_cap is not None:
             try:
@@ -1137,10 +1259,12 @@ class ESP32Camera(QObject):
                 pass
             self._cv_cap = None
         if emit_offline:
-            self._set_state(False, f"No Camera (Cam {self._camera_index})")
+            self._set_state(False, "No camera", "")
 
-    def _set_state(self, connected: bool, label: str):
+    def _set_state(self, connected: bool, label: str, detail: str = ""):
         self._connected = connected
+        self.label = label
+        self.detail = detail
         self.camera_state.emit(connected, label)
 
     def _capture_loop(self):
@@ -1389,7 +1513,7 @@ class ESP32HardwareController(QObject):
     def _emit_auto_reminder(self, pulsed: bool):
         """Emit auto_drive_state with a human-readable reminder string."""
         mode_lbl = "Stop-&-Sample" if self._auto_mode == "stop_capture" else "Train Run"
-        prefix = "⚡ AUTO PULSE" if pulsed else "● AUTO ACTIVE"
+        prefix = "Auto pulse" if pulsed else "Auto active"
         msg = (
             f"{prefix} ({mode_lbl}) · {self._auto_direction.upper()} "
             f"· Cycle #{self._auto_cycle} · Next in {self._auto_countdown_s}s"

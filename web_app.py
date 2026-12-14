@@ -39,12 +39,11 @@ from esp32_hardware import (
 from dataclasses import replace as dc_replace
 from vision import (
     CAMERA_VFOV_DEG, HeightResult, LccCalibrationError, NoVegetationDetected, calibrate_lcc,
-    detect_scene, draw_scene_alert, encode_thumbnail, estimate_canopy_height, evaluate,
-    overlay_mask,
+    encode_thumbnail, estimate_canopy_height, evaluate, overlay_mask,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-TEMPLATE_PATH = BASE_DIR / "templates" / "index.html"
+TEMPLATE_PATH = BASE_DIR / "index.html"
 
 
 # ---------------------------------------------------------------------------
@@ -65,6 +64,10 @@ TURN_STILL_S = 0.3              # ...for this long = turn finished
 TURN_SETTLE_MAX_S = 1.5         # never wait longer than this for the turn to settle
 SURVEY_MAX_CAPTURES = 30
 SURVEY_MAX_DISTANCE_M = 50.0
+
+# Stop a held manual drive command if the operator's page has not asked for
+# telemetry for this long. The page polls every 0.5 s.
+CLIENT_TIMEOUT_S = 2.5
 
 
 def _frame_to_data_url(img_bgr: np.ndarray, quality: int = 88) -> str:
@@ -141,25 +144,15 @@ class WebHardwareHub:
         self.lat: float = 15.67170
         self.lon: float = 120.89280
         self.sats: int = 0
-        self._sim_lat: float = 15.67170
-        self._sim_lon: float = 120.89280
+        # FR4: a capture's coordinates are the average of the last few fixes,
+        # not one reading. Each entry is (monotonic seconds, lat, lon), newest
+        # last, and only real fixes are kept. See capture_gps().
+        self._gps_fixes: list = []
 
         # Connect hardware signals to WebHardwareHub state
         self.imu.imu_reading.connect(self._on_imu_reading)
         self.imu.imu_state.connect(self._on_imu_state)
         self.gps.gps_changed.connect(self._on_gps_changed)
-
-        self.auto_active: bool = False
-        self.auto_interval_s: int = int(STANDARDS.get("auto_drive_s", 5))
-        self.auto_countdown_s: int = self.auto_interval_s
-        self.auto_cycle: int = 0
-        self.auto_mode: str = "train_pulse"
-        self.auto_direction: str = "forward"
-        self.auto_pausing: bool = False
-        self.auto_reminder: str = (
-            f"Train Mode Standby · Runs every {self.auto_interval_s}s when Auto Drive is ON"
-        )
-        self.latest_path_text: str = "Standby (auto_drive_path.json)"
 
         # Automatic crop survey state
         self.survey_active: bool = False
@@ -175,14 +168,17 @@ class WebHardwareHub:
         self.live_summary: str = "--"
         self._last_live_eval_t: float = 0.0
         self._last_live_result: Any = None
-        self._last_scene_t: float = 0.0
-        self._scene_alert: Any = None
         self._esp_wifi_imu_ts: float = 0.0
         self._esp_wifi_gps_ts: float = 0.0
+        self._serial_gps_ts: float = 0.0   # last real GPS reading that came over USB serial
 
         self._running = False
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        # Last time the operator's page asked for telemetry. The page polls
+        # twice a second, so a longer gap means the phone is gone (screen off,
+        # tab closed, out of Wi-Fi range) and a held drive command must stop.
+        self.last_client_poll: float = 0.0
 
         # Ordered Wi-Fi command sender (see _wifi_send)
         self._wifi_cv = threading.Condition()
@@ -227,8 +223,7 @@ class WebHardwareHub:
         Runs for IMU readings from USB serial and from the ESP32's Wi-Fi."""
         tilt_limit = float(STANDARDS.get("tilt", 15))
         tilt = max(abs(self.roll), abs(self.pitch))
-        if (self.auto_active or self.survey_active) and tilt > tilt_limit:
-            self._stop_auto_unlocked(f"Safety cutoff: Tilt {tilt:.0f}° > {tilt_limit:.0f}° — Stopped")
+        if self.survey_active and tilt > tilt_limit:
             self.stop_auto_survey(f"tilt {tilt:.0f}° is above the {tilt_limit:.0f}° limit")
 
     def _on_imu_state(self, ok: bool):
@@ -240,13 +235,50 @@ class WebHardwareHub:
             self.pitch = 0.0
 
     def _on_gps_changed(self, state: str, lat: float, lon: float, sats: int):
+        if state != "none":
+            self._serial_gps_ts = time.monotonic()
         if state == "none" and (time.monotonic() - self._esp_wifi_gps_ts) < 5.0:
             return
         self.gps_state = state
         if state == "fix":
             self.lat = float(lat)
             self.lon = float(lon)
+            self._note_gps_fix(self.lat, self.lon)
         self.sats = int(sats or 0)
+
+    def _note_gps_fix(self, lat: float, lon: float):
+        """Keep the recent fixes used to average a capture's coordinates (FR4).
+
+        The NEO-6M reports about once a second but the app reads it more often,
+        so a reading is only kept once per second. The list is trimmed to the
+        largest sampling interval the Settings allow.
+        """
+        now = time.monotonic()
+        if self._gps_fixes and (now - self._gps_fixes[-1][0]) < 1.0:
+            return
+        self._gps_fixes.append((now, float(lat), float(lon)))
+        del self._gps_fixes[:-30]
+
+    def capture_gps(self) -> tuple:
+        """(coordinate text, how many readings were averaged) for one capture.
+
+        FR4 asks for a set sampling interval of consecutive readings averaged
+        into a single fix. The interval is the "gps_n" setting (5 by default).
+        Readings older than gps_n seconds are ignored so a capture is never
+        geotagged from a position the rover has already driven away from.
+        Returns ("", 0) when there is no fix, so a record is never saved with a
+        made-up position.
+        """
+        if self.gps_state != "fix":
+            return "", 0
+        n = max(1, int(STANDARDS.get("gps_n", 5)))
+        now = time.monotonic()
+        recent = [f for f in self._gps_fixes[-n:] if (now - f[0]) <= n + 2.0]
+        if not recent:
+            return f"{self.lat:.5f}, {self.lon:.5f}", 1
+        lat = sum(f[1] for f in recent) / len(recent)
+        lon = sum(f[2] for f in recent) / len(recent)
+        return f"{lat:.5f}, {lon:.5f}", len(recent)
 
     def start(self):
         if self._running:
@@ -261,7 +293,6 @@ class WebHardwareHub:
     def stop(self):
         self._running = False
         self.stop_auto_survey("server shutting down")
-        self.stop_auto_drive("Server shutting down")
         self._send_esp32_cmd("stop")
         self.camera.stop()
         self.imu.stop()
@@ -282,117 +313,11 @@ class WebHardwareHub:
                     "Survey stopped: manual control taken from the drive pad"
                 )
 
-            if self.auto_active:
-                if norm in ("forward", "backward", "left", "right"):
-                    self.auto_direction = norm
-                    self.auto_pausing = False
-                    self.auto_countdown_s = self.auto_interval_s
-                    self._send_esp32_cmd(self.auto_direction)
-                    self.motor_cmd = self.auto_direction
-                    self.speed = self._drive_speed(self.auto_direction)
-                    self._update_reminder(pulsed=True)
-                    self._record_auto_cycle()
-                    return
-                else:
-                    self._stop_auto_unlocked("Stopped by operator — Auto Train Drive OFF")
-
             if norm not in ("forward", "backward", "left", "right"):
                 norm = "stop"
             self._send_esp32_cmd(norm)
             self.motor_cmd = norm
             self.speed = self._drive_speed(norm)
-
-    def start_auto_drive(self, interval_s: int = 5, mode: str = "train_pulse", direction: str = "forward"):
-        with self._lock:
-            self.auto_interval_s = max(1, int(interval_s))
-            self.auto_mode = mode if mode in ("train_pulse", "stop_capture") else "train_pulse"
-            self.auto_direction = direction if direction in ("forward", "backward", "left", "right") else "forward"
-            self.auto_active = True
-            self.auto_pausing = False
-            self.auto_cycle = 1
-            self.auto_countdown_s = self.auto_interval_s
-            self._send_esp32_cmd(self.auto_direction)
-            self.motor_cmd = self.auto_direction
-            self.speed = self._drive_speed(self.auto_direction)
-            self._update_reminder(pulsed=True)
-            self._record_auto_cycle()
-
-    def stop_auto_drive(self, reason: str = ""):
-        with self._lock:
-            self._stop_auto_unlocked(reason)
-
-    def _stop_auto_unlocked(self, reason: str = ""):
-        was_active = self.auto_active
-        self.auto_active = False
-        self.auto_pausing = False
-        self._send_esp32_cmd("stop")
-        self.motor_cmd = "stop"
-        self.speed = 0.0
-        if was_active:
-            self.auto_reminder = reason or "Auto Train Drive disengaged — Manual control active"
-
-    def _update_reminder(self, pulsed: bool):
-        mode_lbl = "Stop-&-Sample" if self.auto_mode == "stop_capture" else "Train Run"
-        prefix = "Auto pulse" if pulsed else "Auto active"
-        self.auto_reminder = (
-            f"{prefix} ({mode_lbl}) · {self.auto_direction.upper()} "
-            f"· Cycle #{self.auto_cycle} · Next in {self.auto_countdown_s}s"
-        )
-
-    def _record_auto_cycle(
-        self,
-        auto_record_id: str | None = None,
-        cycle_num: int | None = None,
-        direction: str | None = None,
-        mode: str | None = None,
-        interval_s: int | None = None,
-        status: str | None = None,
-    ):
-        """Log one waypoint to auto_drive_path.json and the SQLite path table.
-
-        Called both by the legacy train-pulse drive and by each survey capture;
-        the optional arguments let the survey label its own waypoints.
-        """
-        cycle_num = self.auto_cycle if cycle_num is None else int(cycle_num)
-        direction = direction or self.auto_direction
-        mode = mode or self.auto_mode
-        interval_s = self.auto_interval_s if interval_s is None else int(interval_s)
-
-        step_deg = 0.00003
-        if self.gps_state != "fix":
-            if direction == "forward":
-                self._sim_lon += step_deg
-            elif direction == "backward":
-                self._sim_lon -= step_deg
-            elif direction == "left":
-                self._sim_lat += step_deg
-            elif direction == "right":
-                self._sim_lat -= step_deg
-            lat, lon = self._sim_lat, self._sim_lon
-        else:
-            lat, lon = self.lat, self.lon
-
-        saved = database.log_auto_drive_cycle(
-            {
-                "cycle_num": cycle_num,
-                "mode": mode,
-                "direction": direction,
-                "interval_s": interval_s,
-                "lat": lat,
-                "lon": lon,
-                "gps": f"{lat:.5f}, {lon:.5f}",
-                "sats": self.sats,
-                "roll": self.roll,
-                "pitch": self.pitch,
-                "speed_mps": self.speed,
-                "median_hue": self.live_hue,
-                "status": status or ("Auto Sampled" if auto_record_id else "Auto Drive"),
-                "record_id": auto_record_id,
-            }
-        )
-        self.latest_path_text = (
-            f"Cycle #{cycle_num} ({direction.upper()}) → JSON & GPS ({saved['gps']})"
-        )
 
     def _auto_sample_frame_if_available(self) -> str | None:
         frame = self.camera.capture_still()
@@ -411,8 +336,9 @@ class WebHardwareHub:
                 "lab_b": res.lab_b,
                 "hue_method": "median",
                 "segmentation_v_min": 12,
-                # Same rule as a manual capture: only a real GPS fix is stored.
-                "gps": f"{self.lat:.5f}, {self.lon:.5f}" if self.gps_state == "fix" else "",
+                # Same rule as a manual capture: only a real GPS fix is
+                # stored, averaged over the last gps_n readings (FR4).
+                "gps": self.capture_gps()[0],
             }
             # The rover has just turned to face the crop, so this is a live capture.
             rec.update(_measurement_fields(res, _measure_height(res.mask, live=True)))
@@ -484,9 +410,6 @@ class WebHardwareHub:
         with self._lock:
             if self.survey_active:
                 return {"ok": False, "error": "A survey is already running."}
-            if self.auto_active:
-                self._stop_auto_unlocked("Stopped for the automatic survey")
-
             est = self.survey_estimate(captures, distance_m)
             st = self._initial_survey_state()
             st.update({
@@ -615,6 +538,22 @@ class WebHardwareHub:
                 self.wifi_cmd_ok = True
             except Exception:
                 self.wifi_cmd_ok = False
+
+    def _send_keepalive(self):
+        """Re-send whatever the rover is already doing.
+
+        The ESP32 stops by itself if it hears no command for 2 seconds, so a
+        held drive command and the survey's straight runs have to be repeated.
+        Turns are left out: the ESP32 finishes those on its own and re-sending
+        would start the turn again.
+        """
+        cmd = self.motor_cmd
+        if cmd not in ("forward", "backward", "left", "right"):
+            return
+        if self.serial_link_live():
+            self.motors.execute(cmd, force=True)
+        else:
+            self._wifi_send(f"act={cmd}&spd={PINS.drive_duty}")
 
     def _drive_speed(self, cmd: str) -> float:
         if cmd in ("forward", "backward"):
@@ -778,14 +717,6 @@ class WebHardwareHub:
                     break
 
                 rec_id = self._auto_sample_frame_if_available()
-                self._record_auto_cycle(
-                    auto_record_id=rec_id,
-                    cycle_num=i,
-                    direction=side,
-                    mode="auto_survey",
-                    interval_s=int(round(distance_m * float(STANDARDS.get("sec_per_meter", 3.0)))),
-                    status="Auto Survey" if rec_id else "Auto Survey (no frame)",
-                )
                 ids = [r for r in self.survey_state.get("record_ids", [])]
                 if rec_id:
                     ids.append(rec_id)
@@ -880,10 +811,30 @@ class WebHardwareHub:
         last_imu_retry = 0.0
         last_gps_scan = 0.0
         last_esp_wifi_poll = 0.0
+        last_keepalive = 0.0
         while self._running:
             now = time.monotonic()
 
-            # 1. Poll MPU-6050 IMU Gyroscope + Accelerometer over I2C1 (SDA GPIO 2, SCL GPIO 3) at 20 Hz
+            # 0a. Stop a held manual command when the operator's page goes
+            #     quiet. A survey is left running: it is a planned sequence
+            #     that stops on its own, on Abort, or on the tilt cut-off.
+            if (self.motor_cmd in ("forward", "backward", "left", "right")
+                    and not self.survey_active
+                    and self.last_client_poll
+                    and (now - self.last_client_poll) > CLIENT_TIMEOUT_S):
+                self.execute_drive("stop")
+
+            # 0b. Keep the current command alive (see _send_keepalive).
+            if (now - last_keepalive) >= 0.6:
+                last_keepalive = now
+                try:
+                    self._send_keepalive()
+                except Exception:
+                    pass
+
+            # 1. Read the MPU-6050. The ESP32 owns the sensor (I2C on its
+            #    GPIO 21/22) and forwards roll/pitch/yaw at 20 Hz; the Pi only
+            #    receives them.
             if self.imu._ok or (now - last_imu_retry) >= 2.0:
                 if not self.imu._ok:
                     last_imu_retry = now
@@ -893,7 +844,11 @@ class WebHardwareHub:
                     pass
 
             # 1b. Sync MPU-6050 & NEO-6M GPS telemetry from ESP32 AP over Wi-Fi whenever serial isn't supplying live IMU
-            if (not self.imu._bridge.connected or not self.imu_ok) and (now - last_esp_wifi_poll) >= 0.20:
+            # The Wi-Fi firmware (ricetrack_esp32_ap_web.ino) only sends IMU lines over
+            # USB, never GPS, so keep polling Wi-Fi for GPS while USB has no GPS.
+            serial_imu_live = self.imu._bridge.connected and self.imu_ok
+            serial_gps_live = (now - self._serial_gps_ts) < 3.0
+            if (not serial_imu_live or not serial_gps_live) and (now - last_esp_wifi_poll) >= 0.20:
                 last_esp_wifi_poll = now
                 try:
                     import urllib.request, json
@@ -901,7 +856,7 @@ class WebHardwareHub:
                     with urllib.request.urlopen(req, timeout=0.6) as resp:
                         if resp.status == 200:
                             tdata = json.loads(resp.read().decode())
-                            if tdata.get("mpu_ok"):
+                            if tdata.get("mpu_ok") and not serial_imu_live:
                                 self._esp_wifi_imu_ts = now
                                 self.imu._bridge._current_yaw = float(tdata.get("yaw", 0.0))
                                 self.imu._bridge._current_pitch = float(tdata.get("pitch", 0.0))
@@ -921,10 +876,12 @@ class WebHardwareHub:
                                 if gstate == "fix":
                                     self.lat = float(tdata.get("lat", self.lat))
                                     self.lon = float(tdata.get("lon", self.lon))
+                                    self._note_gps_fix(self.lat, self.lon)
                 except Exception:
                     pass
 
-            # 2. Poll NEO-6M GPS over UART0 (TX GPIO 14, RX GPIO 15)
+            # 2. Read the NEO-6M. The ESP32 owns it too (UART2 on its
+            #    GPIO 16/17 at 9600 baud) and forwards the parsed position.
             if self.gps._serial is None and (now - last_gps_scan) >= 2.0:
                 last_gps_scan = now
                 try:
@@ -943,10 +900,9 @@ class WebHardwareHub:
                 try:
                     res = evaluate(frame)
                     self._last_live_result = res
-                    in_band = hue_is_healthy(res.median_hue, lcc_bands()) or res.is_lcc_chart
                     self.live_hue = res.median_hue
-                    self.live_panel = "4-Panel LCC" if res.is_lcc_chart else res.panel
-                    self.live_in_band = in_band
+                    self.live_panel = res.panel
+                    self.live_in_band = hue_is_healthy(res.median_hue, lcc_bands())
                     self.live_summary = (
                         f"Coverage {res.coverage_pct:.0f}% · Lab {res.lab_l:.0f}/{res.lab_a:.0f}/{res.lab_b:.0f}"
                     )
@@ -958,58 +914,13 @@ class WebHardwareHub:
                 except Exception:
                     self._last_live_result = None
 
-            # 3b. Scene alert (human / object / plant) ~2x/sec
-            if frame is not None and (now - self._last_scene_t) >= 0.5:
-                self._last_scene_t = now
-                try:
-                    plant_mask = self._last_live_result.mask if self._last_live_result is not None else None
-                    self._scene_alert = detect_scene(frame, plant_mask)
-                except Exception:
-                    self._scene_alert = None
-            elif frame is None:
-                self._scene_alert = None
-
-            # 1-second tick for GPS status & 5s Autonomous Train Drive
+            # 1-second tick: refresh the GPS fix state.
             if (now - last_tick) >= 1.0:
                 last_tick = now
                 try:
                     self.gps._emit_status()
                 except Exception:
                     pass
-                with self._lock:
-                    if self.auto_active:
-                        if self.auto_pausing:
-                            self.auto_pausing = False
-                            self.auto_cycle += 1
-                            self.auto_countdown_s = self.auto_interval_s
-                            self._send_esp32_cmd(self.auto_direction)
-                            self.motor_cmd = self.auto_direction
-                            self.speed = self._drive_speed(self.auto_direction)
-                            self._update_reminder(pulsed=True)
-                        else:
-                            self.auto_countdown_s -= 1
-                            if self.auto_countdown_s <= 0:
-                                if self.auto_mode == "stop_capture":
-                                    self.auto_pausing = True
-                                    self._send_esp32_cmd("stop")
-                                    self.motor_cmd = "stop"
-                                    self.speed = 0.0
-                                    self.auto_reminder = (
-                                        f"Station Stop · Cycle #{self.auto_cycle} — Sampling & saving GPS path…"
-                                    )
-                                    rec_id = self._auto_sample_frame_if_available()
-                                    self._record_auto_cycle(auto_record_id=rec_id)
-                                else:
-                                    self.auto_cycle += 1
-                                    self.auto_countdown_s = self.auto_interval_s
-                                    self._send_esp32_cmd(self.auto_direction)
-                                    self.motor_cmd = self.auto_direction
-                                    self.speed = self._drive_speed(self.auto_direction)
-                                    self._update_reminder(pulsed=True)
-                                    self._record_auto_cycle()
-                            else:
-                                self._update_reminder(pulsed=False)
-
             time.sleep(0.05)
 
 
@@ -1024,7 +935,6 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="RiceTrack Web Application", version="1.0.0", lifespan=lifespan)
-# Leaflet (map library) is served from here so the map works without internet.
 app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 app.add_middleware(
@@ -1040,22 +950,8 @@ class DriveRequest(BaseModel):
     command: str
 
 
-class AutoDriveRequest(BaseModel):
-    enable: bool
-    mode: str = "train_pulse"
-    interval_s: int = 5
-
-
-class AutoModeRequest(BaseModel):
-    mode: str
-
-
 class CameraSelectRequest(BaseModel):
     index: int
-
-
-class SampleEvalRequest(BaseModel):
-    path: str
 
 
 class ValidationInput(BaseModel):
@@ -1063,20 +959,6 @@ class ValidationInput(BaseModel):
     manual_height: float
     manual_hue: float
     notes: str = ""
-
-
-class StandardsInput(BaseModel):
-    """Legacy one-shot payload: current variety's ranges plus rover settings."""
-    hue_lo: int
-    hue_hi: int
-    height_lo: float
-    height_hi: float
-    pole: float = 0.5
-    camera_distance: float | None = None
-    gps_n: int
-    tilt: int
-    auto_drive_s: int
-    sec_per_meter: float = 3.0
 
 
 class VarietyInput(BaseModel):
@@ -1099,7 +981,6 @@ class RoverSettingsInput(BaseModel):
     crop_offset: float | None = None      # plant base below the rover's ground, m
     gps_n: int | None = None
     tilt: int | None = None
-    auto_drive_s: int | None = None
     sec_per_meter: float | None = None
 
 
@@ -1165,36 +1046,21 @@ def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False) -> dict
     try:
         result = evaluate(img_bgr)
     except NoVegetationDetected as exc:
-        scene = detect_scene(img_bgr)
-        return {
-            "error": str(exc),
-            "original_image": _frame_to_data_url(draw_scene_alert(img_bgr, scene)),
-            "scene_alert": _scene_alert_dict(scene),
-        }
+        return {"error": str(exc), "original_image": orig_url}
     except Exception as exc:
         return {"error": f"Evaluation failed: {exc}", "original_image": orig_url}
 
-    seg_bgr = overlay_mask(img_bgr, result.mask, result=result)
-    scene = detect_scene(img_bgr, result.mask)
-    seg_bgr = draw_scene_alert(seg_bgr, scene)
+    seg_bgr = overlay_mask(img_bgr, result.mask)
     seg_url = _frame_to_data_url(seg_bgr)
+    summary = (
+        f"{result.panel} · Hue {result.median_hue:.0f} · "
+        f"Coverage {result.coverage_pct:.0f}% · "
+        f"Lab {result.lab_l:.0f}/{result.lab_a:.0f}/{result.lab_b:.0f}"
+    )
 
-    if result.is_lcc_chart and result.detected_panels:
-        p_str = " · ".join(
-            f"P{p.panel_num}(H:{p.median_hue:.0f}, L*:{p.lab_l:.0f})"
-            for p in result.detected_panels
-        )
-        summary = f"4 panels: {p_str}"
-    else:
-        summary = (
-            f"{result.panel} · Hue {result.median_hue:.0f} · "
-            f"Coverage {result.coverage_pct:.0f}% · "
-            f"Lab {result.lab_l:.0f}/{result.lab_a:.0f}/{result.lab_b:.0f}"
-        )
-
-    # Only a real fix is stored. Without one the record keeps an empty GPS
-    # field (as in the November build) instead of simulated coordinates.
-    gps_str = f"{hub.lat:.5f}, {hub.lon:.5f}" if hub.gps_state == "fix" else ""
+    # Only a real fix is stored, averaged over the last gps_n readings (FR4).
+    # Without a fix the record keeps an empty GPS field instead of a guess.
+    gps_str, gps_samples = hub.capture_gps()
     rec_dict = {
         "avg_hue": result.median_hue,
         "leaf_report": result.tone,
@@ -1211,7 +1077,7 @@ def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False) -> dict
     height = _measure_height(result.mask, live)
     rec_dict.update(_measurement_fields(result, height))
     record_id = database.insert_record(rec_dict)
-    saved_file = rec_dict.get("saved_file_path") or f"farm_captures/capture_{record_id}.jpg"
+    saved_file = rec_dict.get("saved_file_path") or ""
     # The verdict above came from the current standard; say which one.
     variety = rec_dict.get("variety_name") or STANDARDS["variety"]
     lo, hi = healthy_hue_span(lcc_bands())
@@ -1233,13 +1099,12 @@ def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False) -> dict
         "lab_l": result.lab_l,
         "lab_a": result.lab_a,
         "lab_b": result.lab_b,
-        "is_lcc_chart": result.is_lcc_chart,
         "summary": summary,
         "original_image": orig_url,
         "segmented_image": seg_url,
-        "scene_alert": _scene_alert_dict(scene),
         "saved_file": saved_file,
         "gps": gps_str,
+        "gps_samples": gps_samples,
     }
 
 
@@ -1250,6 +1115,7 @@ def index():
 
 @app.get("/api/telemetry")
 def get_telemetry():
+    hub.last_client_poll = time.monotonic()
     return {
         "roll": hub.roll,
         "pitch": hub.pitch,
@@ -1261,24 +1127,18 @@ def get_telemetry():
         "lat": hub.lat,
         "lon": hub.lon,
         "sats": hub.sats,
+        "gps_samples": len(hub._gps_fixes),
         "camera_connected": hub.camera.is_connected,
         "camera_index": hub.camera.camera_index,
-        "camera_label": f"Camera {hub.camera.camera_index}",
+        # What the camera layer actually opened, not what was asked for.
+        "camera_label": hub.camera.label,
+        "camera_detail": hub.camera.detail,
         "motor_link": hub.motors.link_status(),
         "modules": hub.module_status(),
         "live_hue": hub.live_hue,
         "live_panel": hub.live_panel,
         "live_in_band": hub.live_in_band,
         "live_summary": hub.live_summary,
-        "auto_active": hub.auto_active,
-        "auto_interval_s": hub.auto_interval_s,
-        "auto_countdown_s": hub.auto_countdown_s,
-        "auto_cycle": hub.auto_cycle,
-        "auto_mode": hub.auto_mode,
-        "auto_direction": hub.auto_direction,
-        "auto_reminder": hub.auto_reminder,
-        "latest_path_text": hub.latest_path_text,
-        "scene_alert": _scene_alert_dict(hub._scene_alert),
         "survey": hub.get_survey_status(),
         "survey_cal": {
             "sec_per_meter": float(STANDARDS.get("sec_per_meter", 3.0)),
@@ -1287,23 +1147,6 @@ def get_telemetry():
             "max_captures": SURVEY_MAX_CAPTURES,
             "max_distance_m": SURVEY_MAX_DISTANCE_M,
         },
-    }
-
-
-def _scene_alert_dict(scene) -> dict | None:
-    """Serialize a SceneAlert (human / object / plant) for the web UI."""
-    if scene is None:
-        return None
-    return {
-        "level": scene.level,
-        "message": scene.message,
-        "has_human": scene.has_human,
-        "has_objects": scene.has_objects,
-        "has_plants": scene.has_plants,
-        "humans": len(scene.humans),
-        "objects": [o.label for o in scene.objects],
-        "plant_coverage_pct": round(scene.plant_coverage_pct, 1),
-        "detector_ready": scene.detector_ready,
     }
 
 
@@ -1331,11 +1174,6 @@ def video_feed(overlay: int = Query(1)):
                     out = overlay_mask(frame, mask)
                 except Exception:
                     out = frame
-            if overlay and hub._scene_alert is not None:
-                try:
-                    out = draw_scene_alert(out, hub._scene_alert)
-                except Exception:
-                    pass
             ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 80])
             if ok:
                 yield (
@@ -1351,22 +1189,6 @@ def video_feed(overlay: int = Query(1)):
 def drive_rover(req: DriveRequest):
     hub.execute_drive(req.command)
     return {"ok": True, "command": hub.motor_cmd, "speed": hub.speed}
-
-
-@app.post("/api/auto_drive")
-def toggle_auto_drive(req: AutoDriveRequest):
-    if req.enable:
-        hub.start_auto_drive(interval_s=req.interval_s, mode=req.mode, direction="forward")
-    else:
-        hub.stop_auto_drive("Auto Train Drive stopped")
-    return {"ok": True, "auto_active": hub.auto_active}
-
-
-@app.post("/api/auto_drive/mode")
-def change_auto_mode(req: AutoModeRequest):
-    if req.mode in ("train_pulse", "stop_capture"):
-        hub.auto_mode = req.mode
-    return {"ok": True, "mode": hub.auto_mode}
 
 
 @app.post("/api/auto_survey/start")
@@ -1396,36 +1218,6 @@ def get_auto_survey_estimate(
 def select_camera(req: CameraSelectRequest):
     hub.camera.set_camera_index(req.index)
     return {"ok": True, "camera_index": req.index}
-
-
-@app.get("/api/samples")
-def list_samples():
-    samples = []
-    for folder, prefix in (("farm_captures", "Field Capture"), ("images", "Reference / LCC")):
-        d = BASE_DIR / folder
-        if d.is_dir():
-            for f in sorted(d.iterdir()):
-                if f.suffix.lower() in (".jpg", ".jpeg", ".png", ".bmp"):
-                    if "_seg" in f.name:
-                        continue  # Keep sample dropdown clean by omitting annotated mask overlays
-                    samples.append(
-                        {
-                            "path": f"{folder}/{f.name}",
-                            "label": f"{prefix}: {f.name}",
-                        }
-                    )
-    return {"samples": samples}
-
-
-@app.post("/api/evaluate_sample")
-def evaluate_sample(req: SampleEvalRequest):
-    target = (BASE_DIR / req.path).resolve()
-    if not str(target).startswith(str(BASE_DIR)) or not target.is_file():
-        raise HTTPException(status_code=404, detail="Sample file not found")
-    img = cv2.imread(str(target))
-    if img is None:
-        return {"error": f"Unable to decode image {req.path}"}
-    return _evaluate_and_persist_frame(img)
 
 
 @app.post("/api/evaluate_upload")
@@ -1485,29 +1277,63 @@ def capture_live():
 # ---------------------------------------------------------------------------
 # Field map
 # ---------------------------------------------------------------------------
-# The rover's route along the PhilRice air strip (start, end), drawn on the map.
-ROVER_PATH = [[15.671480, 120.894465], [15.671213, 120.896185]]
+# Field map. Each site keeps its own plots and its own rover path, so a new
+# test site is a new field instead of extra plots on the old site's map.
 
 
 class PlotInput(BaseModel):
     name: str
     corners: list[list[float]]          # [[lat, lon], ...], at least 3
     variety_id: int | None = None
+    site_id: int | None = None         # None = the default site
+
+
+class SiteInput(BaseModel):
+    name: str
+    path: list[list[float]] = []        # rover driving line [[lat, lon], [lat, lon]]
 
 
 @app.get("/api/map")
-def get_map(date: str | None = None):
-    """Plots with their status on one inspection day (newest day by default)."""
-    data = database.map_overview(date)
-    data["path"] = ROVER_PATH
+def get_map(date: str | None = None, site: int | None = None):
+    """One field's plots with their status on one inspection day.
+
+    Defaults to the newest day and the site the database lists first."""
+    data = database.map_overview(date, site)
     data["varieties"] = [{"id": v["id"], "name": v["name"]} for v in database.list_varieties()]
     return data
+
+
+@app.post("/api/sites")
+def create_site(req: SiteInput):
+    try:
+        return {"ok": True, "site": database.save_site(None, req.name, req.path)}
+    except ValueError as exc:
+        return _bad_request(exc)
+
+
+@app.put("/api/sites/{site_id}")
+def update_site(site_id: int, req: SiteInput):
+    try:
+        return {"ok": True, "site": database.save_site(site_id, req.name, req.path)}
+    except ValueError as exc:
+        return _bad_request(exc)
+
+
+@app.delete("/api/sites/{site_id}")
+def remove_site(site_id: int):
+    try:
+        database.delete_site(site_id)
+        return {"ok": True}
+    except ValueError as exc:
+        return _bad_request(exc)
 
 
 @app.post("/api/plots")
 def create_plot(req: PlotInput):
     try:
-        return {"ok": True, "plot": database.save_plot(None, req.name, req.corners, req.variety_id)}
+        return {"ok": True,
+                "plot": database.save_plot(None, req.name, req.corners,
+                                           req.variety_id, req.site_id)}
     except ValueError as exc:
         return _bad_request(exc)
 
@@ -1515,7 +1341,9 @@ def create_plot(req: PlotInput):
 @app.put("/api/plots/{plot_id}")
 def update_plot(plot_id: int, req: PlotInput):
     try:
-        return {"ok": True, "plot": database.save_plot(plot_id, req.name, req.corners, req.variety_id)}
+        return {"ok": True,
+                "plot": database.save_plot(plot_id, req.name, req.corners,
+                                           req.variety_id, req.site_id)}
     except ValueError as exc:
         return _bad_request(exc)
 
@@ -1524,11 +1352,6 @@ def update_plot(plot_id: int, req: PlotInput):
 def remove_plot(plot_id: int):
     database.delete_plot(plot_id)
     return {"ok": True}
-
-
-@app.get("/api/auto_path")
-def get_auto_path():
-    return {"path": database.fetch_auto_drive_path(limit=50)}
 
 
 @app.get("/api/records")
@@ -1829,24 +1652,6 @@ def _panels_from(req_panels, hue_lo, hue_hi, base: dict | None) -> dict | None:
     return None
 
 
-@app.post("/api/standards")
-def update_standards(req: StandardsInput):
-    """Legacy endpoint: update the current variety's healthy band and the rover settings."""
-    current = database.get_current_variety()
-    try:
-        if current is not None:
-            database.update_variety(
-                current["id"], current["name"],
-                _panels_from(None, req.hue_lo, req.hue_hi, current["bands"]),
-                req.height_lo, req.height_hi)
-        database.save_rover_settings(req.model_dump(exclude={"hue_lo", "hue_hi",
-                                                             "height_lo", "height_hi"}))
-    except ValueError as exc:
-        return _bad_request(exc)
-    hub.auto_interval_s = STANDARDS["auto_drive_s"]
-    return _standards_payload()
-
-
 # ---------------------------------------------------------------- varieties
 @app.get("/api/varieties")
 def list_varieties():
@@ -1960,7 +1765,6 @@ def save_rover_settings(req: RoverSettingsInput):
         out = database.save_rover_settings(req.model_dump())
     except ValueError as exc:
         return _bad_request(exc)
-    hub.auto_interval_s = STANDARDS["auto_drive_s"]
     return {"ok": True, "settings": out}
 
 

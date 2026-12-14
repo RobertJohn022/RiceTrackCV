@@ -19,27 +19,29 @@ from common import (
     default_lcc_panels, healthy_hue_span, hue_is_healthy, lcc_bands,
 )
 
-DB_PATH = Path(__file__).resolve().parent / "ricetrack.db"
-AUTO_DRIVE_JSON_PATH = Path(__file__).resolve().parent / "auto_drive_path.json"
-FARM_CAPTURES_DIR = Path(__file__).resolve().parent / "farm_captures"   # older builds saved here
+DATA_DIR = Path(__file__).resolve().parent / "data"
+DB_PATH = DATA_DIR / "ricetrack.db"
+AUTO_DRIVE_JSON_PATH = DATA_DIR / "auto_drive_path.json"
 # Every capture is saved as image files, one folder per day:
-#   captures/2026-11-21/2026-11-21-03.jpg            full quality, as the camera took it
-#   captures/2026-11-21/2026-11-21-03_segmented.jpg  smaller copy with the leaf pixels marked
-CAPTURES_DIR = Path(__file__).resolve().parent / "captures"
+#   data/captures/2026-11-21/2026-11-21-03.jpg            full quality, as the camera took it
+#   data/captures/2026-11-21/2026-11-21-03_segmented.jpg  smaller copy with the leaf pixels marked
+CAPTURES_DIR = DATA_DIR / "captures"
 FULL_JPEG_QUALITY = 95
 SEGMENTED_MAX_WIDTH, SEGMENTED_JPEG_QUALITY = 960, 70
 
-DEFAULT_PLOT = "A-01"
 UNASSIGNED_PLOT = "Unassigned"   # a capture with no GPS fix, or too far from every plot
 DEFAULT_VARIANT = "NSIC Rc 222"
-DEFAULT_GPS = "15.67170, 120.89280"
 DEFAULT_AVG_HEIGHT = 100.0
 DEFAULT_HEIGHT_REPORT = "healthy"
 
-# Nothing in the capture pipeline measures plant height yet, so a record
-# carries the placeholder DEFAULT_AVG_HEIGHT. Records marked with this report
-# are judged on leaf colour alone: comparing a variety's height range against a
-# number nobody measured would flag every capture of a short variety.
+# The web app measures plant height (vision.estimate_canopy_height), but it
+# refuses to when the view is wrong: too little of the row in frame, the canopy
+# running past the top of the frame, the canopy reading lower than the camera,
+# or the rover tilted more than 3 degrees. Such a record keeps the placeholder
+# DEFAULT_AVG_HEIGHT and this report, and is judged on leaf colour alone:
+# comparing a variety's height range against a number nobody measured would
+# flag every capture. The desktop app never measures height, so every record it
+# saves carries this report too.
 HEIGHT_NOT_MEASURED = "not measured"
 
 # Rover-wide settings persisted in app_settings. They do not change with the
@@ -51,7 +53,7 @@ ROVER_SETTINGS = {
     "crop_offset": (float, 0.0, -1.0, 2.0),         # plant base below the rover's ground, m
     "gps_n": (int, 5, 1, 30),
     "tilt": (int, 15, 1, 45),
-    "auto_drive_s": (int, 5, 1, 60),
+    "auto_drive_s": (int, 5, 1, 60),    # desktop app's Auto Train Drive interval
     "sec_per_meter": (float, 3.0, 0.5, 30.0),
 }
 
@@ -78,6 +80,7 @@ _DISTINCT_ALLOWED = {"plot", "variant", "status"}
 
 
 def _connect():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
@@ -132,9 +135,10 @@ def init_db():
                 record_id TEXT NOT NULL,
                 created_at TEXT NOT NULL,
                 manual_height REAL NOT NULL,
+                manual_panel INTEGER,
                 manual_hue REAL NOT NULL,
                 height_error REAL NOT NULL,
-                hue_error REAL NOT NULL,
+                panel_error INTEGER,
                 color_score REAL NOT NULL,
                 height_score REAL NOT NULL,
                 health_index REAL NOT NULL,
@@ -144,6 +148,20 @@ def init_db():
             )
             """
         )
+        # The validator reads the physical Leaf Color Chart and picks the
+        # closest panel (2-5); manual_hue holds that panel's representative
+        # hue, used only for the Health Index. panel_error is the reported
+        # colour error, in panel steps.
+        _add_column_if_missing(conn, "validation_readings", "manual_panel", "INTEGER")
+        _add_column_if_missing(conn, "validation_readings", "panel_error", "INTEGER")
+        # hue_error was NOT NULL and nothing writes it any more, so a new
+        # reading could not be saved while the column is still there.
+        if "hue_error" in {row[1] for row in
+                           conn.execute("PRAGMA table_info(validation_readings)")}:
+            try:
+                conn.execute("ALTER TABLE validation_readings DROP COLUMN hue_error")
+            except sqlite3.OperationalError as exc:
+                print(f"[RiceTrack] Could not drop validation_readings.hue_error: {exc}")
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_validation_record_id "
             "ON validation_readings(record_id)"
@@ -191,6 +209,21 @@ def init_db():
         # a variety does not orphan its records.
         _add_column_if_missing(conn, "records", "variety_id", "INTEGER")
 
+        # Field map: one row per site we survey (PhilRice, a barangay farm, ...).
+        # Each site holds its own plots, so a new test site does not mix its
+        # plots into the previous one's map. "path" is the rover's driving line
+        # for that site as JSON [[lat, lon], [lat, lon]], or "" if not measured.
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sites (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                path TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
         # Field map: rice plots drawn as polygons (corners as JSON [[lat, lon], ...]).
         # A record belongs to the plot nearest to where the rover was (plot_id).
         conn.execute(
@@ -204,12 +237,10 @@ def init_db():
             )
             """
         )
+        # Which site a plot belongs to. Older databases had one site only.
+        _add_column_if_missing(conn, "plots", "site_id", "INTEGER")
         _add_column_if_missing(conn, "records", "plot_id", "INTEGER")
         _add_column_if_missing(conn, "records", "seg_path", "TEXT")
-        # 1 = plot/variety set by hand in the Records tab; plot changes won't move it.
-        _add_column_if_missing(conn, "records", "manual", "INTEGER NOT NULL DEFAULT 0")
-        # 1 = average height typed in the Records tab instead of measured by the app
-        _add_column_if_missing(conn, "records", "height_manual", "INTEGER NOT NULL DEFAULT 0")
 
         conn.execute(
             """
@@ -235,13 +266,6 @@ def init_db():
         )
 
 
-def _compute_status(color_ok: bool, height_ok: bool) -> str:
-    if color_ok and height_ok:
-        return "Healthy"
-    if not color_ok and not height_ok:
-        return "Needs Inspection - both"
-    return "Needs Inspection - " + ("color" if not color_ok else "height")
-
 
 def _colour(bands: dict | None = None, p5_healthy: bool | None = None,
             color_weight: int | None = None) -> dict:
@@ -262,7 +286,6 @@ def _row_colour(row) -> dict:
     w = row["color_weight"] if "color_weight" in keys and row["color_weight"] is not None \
         else DEFAULT_COLOR_WEIGHT
     return _colour(_row_bands(row), bool(p5), int(w))
-
 
 def _judge(avg_hue: float, avg_height: float, height_report: str,
            colour: dict, height_rng) -> tuple[str, float]:
@@ -304,6 +327,34 @@ def compute_test_status(manual_height: float, manual_hue: float,
         return "Test - Healthy"
     part = status.rsplit(" - ", 1)[1]
     return "Test - Unhealthy - " + ("color + height" if part == "both" else part)
+
+
+def panel_of_hue(hue: float, bands: dict):
+    """Which Leaf Color Chart panel a hue falls in, or None when it lands in a
+    gap between two bands. Same `lo <= hue < hi + 1` rule as in_band."""
+    for n in PANEL_NUMS:
+        lo, hi = bands[n]
+        if lo <= float(hue) < hi + 1:
+            return n
+    return None
+
+
+def panel_hue(panel: int, bands: dict) -> float:
+    """The middle of a panel's band: the best single hue to stand for a leaf
+    the validator matched to that panel. Used for the Health Index only, never
+    for the reported error (neighbouring panels can be 1 hue unit apart)."""
+    lo, hi = bands[_clean_panel(panel)]
+    return (lo + hi + 1) / 2.0
+
+
+def _clean_panel(panel) -> int:
+    try:
+        n = int(panel)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Pick a Leaf Color Chart panel.") from exc
+    if n not in PANEL_NUMS:
+        raise ValueError(f"The panel must be one of {', '.join(str(x) for x in PANEL_NUMS)}.")
+    return n
 
 
 def _range_score(x: float, lo: float, hi: float) -> float:
@@ -371,21 +422,28 @@ def recompute_variety_statuses(variety_id: int) -> int:
 
         vals = conn.execute(
             """
-            SELECT v.id, v.manual_height, v.manual_hue, r.avg_height, r.avg_hue
+            SELECT v.id, v.manual_height, v.manual_panel, r.avg_height, r.avg_hue
             FROM validation_readings AS v JOIN records AS r ON r.id = v.record_id
             WHERE r.variety_id = ?
             """,
             (variety_id,),
         ).fetchall()
         for row in vals:
-            mh, mhue = float(row["manual_height"]), float(row["manual_hue"])
+            # New bands can move both the CV panel and the panel's middle hue,
+            # so the error and the scores are worked out again.
+            mh = float(row["manual_height"])
+            panel = _clean_panel(row["manual_panel"])
+            mhue = panel_hue(panel, colour["bands"])
+            cv_panel = panel_of_hue(float(row["avg_hue"]), colour["bands"])
             c_score, h_score, h_idx = _health_index_scores(mh, mhue, colour, height_rng)
             conn.execute(
                 "UPDATE validation_readings SET color_score = ?, height_score = ?, "
-                "health_index = ?, status = ?, height_error = ?, hue_error = ? WHERE id = ?",
+                "health_index = ?, status = ?, height_error = ?, manual_hue = ?, "
+                "panel_error = ? WHERE id = ?",
                 (c_score, h_score, h_idx,
                  compute_test_status(mh, mhue, colour, height_rng),
-                 abs(float(row["avg_height"]) - mh), abs(float(row["avg_hue"]) - mhue), row["id"]),
+                 abs(float(row["avg_height"]) - mh), mhue,
+                 None if cv_panel is None else abs(cv_panel - panel), row["id"]),
             )
     return len(recs)
 
@@ -508,7 +566,7 @@ def _rename_records_to_date_ids(conn) -> int:
 
 def insert_record(record: dict) -> str:
     """Insert one operational inspection record and return its ID."""
-    gps = record.get("gps", DEFAULT_GPS)
+    gps = record.get("gps") or ""      # no fix: store nothing, never a guess
     # Which plot: the one nearest to the rover's GPS position (see nearest_plot).
     plot_id, plot, match = None, record.get("plot"), None
     if plot is None:
@@ -645,24 +703,26 @@ def distinct_months() -> list:
     return [row[0] for row in rows if row[0]]
 
 
-def _clean_reading(manual_height, manual_hue) -> tuple[float, float]:
+def _clean_reading(manual_height, manual_panel) -> tuple[float, int]:
     try:
         manual_height = float(manual_height)
-        manual_hue = float(manual_hue)
     except (TypeError, ValueError) as exc:
-        raise ValueError("Manual height and hue must be numeric.") from exc
-    if not math.isfinite(manual_height) or not math.isfinite(manual_hue):
-        raise ValueError("Manual height and hue must be finite values.")
-    if not (0.0 <= manual_hue <= 179.0):
-        raise ValueError("Manual hue must be between 0 and 179.")
+        raise ValueError("Reference height must be numeric.") from exc
+    if not math.isfinite(manual_height):
+        raise ValueError("Reference height must be a finite value.")
     if manual_height <= 0.0:
-        raise ValueError("Manual height must be greater than 0 cm.")
-    return manual_height, manual_hue
+        raise ValueError("Reference height must be greater than 0 cm.")
+    return manual_height, _clean_panel(manual_panel)
 
 
-def _reading_values(conn, record_id, manual_height, manual_hue) -> dict:
-    """Errors, scores and status of a manual reading against its CV record,
-    scored with the variety the record was captured under."""
+def _reading_values(conn, record_id, manual_height, manual_panel) -> dict:
+    """Errors, scores and status of a reference reading against its CV record,
+    scored with the variety the record was captured under.
+
+    The colour error is the gap in Leaf Color Chart panels between what the
+    app read and what the validator picked. It is None when the CV hue lands
+    in a gap between two bands, so there is no panel to compare.
+    """
     cv_row = conn.execute(
         """
         SELECT r.avg_height, r.avg_hue, v.*
@@ -678,11 +738,14 @@ def _reading_values(conn, record_id, manual_height, manual_hue) -> dict:
         height_rng = (cv_row["height_lo"], cv_row["height_hi"])
     else:
         colour, height_rng = _colour(), STANDARDS["height"]
+    manual_hue = panel_hue(manual_panel, colour["bands"])
+    cv_panel = panel_of_hue(float(cv_row["avg_hue"]), colour["bands"])
     color_score, height_score, health_index = _health_index_scores(
         manual_height, manual_hue, colour, height_rng)
     return {
         "height_error": abs(float(cv_row["avg_height"]) - manual_height),
-        "hue_error": abs(float(cv_row["avg_hue"]) - manual_hue),
+        "manual_hue": manual_hue,
+        "panel_error": None if cv_panel is None else abs(cv_panel - manual_panel),
         "color_score": color_score,
         "height_score": height_score,
         "health_index": health_index,
@@ -693,48 +756,50 @@ def _reading_values(conn, record_id, manual_height, manual_hue) -> dict:
 def insert_validation_reading(
     record_id: str,
     manual_height: float,
-    manual_hue: float,
+    manual_panel: int,
     notes: str = "",
 ) -> int:
-    """Store one manual/reference measurement linked to a CV record."""
-    manual_height, manual_hue = _clean_reading(manual_height, manual_hue)
+    """Store one reference reading (ruler height + Leaf Color Chart panel)
+    linked to a CV record."""
+    manual_height, manual_panel = _clean_reading(manual_height, manual_panel)
     with _connect() as conn:
-        v = _reading_values(conn, record_id, manual_height, manual_hue)
+        v = _reading_values(conn, record_id, manual_height, manual_panel)
         cursor = conn.execute(
             """
             INSERT INTO validation_readings
-                (record_id, created_at, manual_height, manual_hue,
-                 height_error, hue_error, color_score, height_score,
+                (record_id, created_at, manual_height, manual_panel, manual_hue,
+                 height_error, panel_error, color_score, height_score,
                  health_index, status, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (record_id, datetime.now().isoformat(timespec="seconds"), manual_height, manual_hue,
-             v["height_error"], v["hue_error"], v["color_score"], v["height_score"],
+            (record_id, datetime.now().isoformat(timespec="seconds"), manual_height,
+             manual_panel, v["manual_hue"],
+             v["height_error"], v["panel_error"], v["color_score"], v["height_score"],
              v["health_index"], v["status"], (notes or "").strip()),
         )
         last_id = cursor.lastrowid
         return int(last_id) if last_id is not None else 0
 
 
-def update_validation_reading(validation_id: int, manual_height, manual_hue, notes: str = "") -> None:
-    """Change a manual reading; errors, scores and status are worked out again."""
-    manual_height, manual_hue = _clean_reading(manual_height, manual_hue)
+def update_validation_reading(validation_id: int, manual_height, manual_panel, notes: str = "") -> None:
+    """Change a reference reading; errors, scores and status are worked out again."""
+    manual_height, manual_panel = _clean_reading(manual_height, manual_panel)
     with _connect() as conn:
         row = conn.execute("SELECT record_id FROM validation_readings WHERE id = ?",
                            (int(validation_id),)).fetchone()
         if row is None:
             raise ValueError("That validation reading no longer exists.")
-        v = _reading_values(conn, row["record_id"], manual_height, manual_hue)
+        v = _reading_values(conn, row["record_id"], manual_height, manual_panel)
         conn.execute(
             """
-            UPDATE validation_readings SET manual_height = ?, manual_hue = ?, height_error = ?,
-                hue_error = ?, color_score = ?, height_score = ?, health_index = ?, status = ?,
-                notes = ?
+            UPDATE validation_readings SET manual_height = ?, manual_panel = ?, manual_hue = ?,
+                height_error = ?, panel_error = ?, color_score = ?, height_score = ?,
+                health_index = ?, status = ?, notes = ?
             WHERE id = ?
             """,
-            (manual_height, manual_hue, v["height_error"], v["hue_error"], v["color_score"],
-             v["height_score"], v["health_index"], v["status"], (notes or "").strip(),
-             int(validation_id)),
+            (manual_height, manual_panel, v["manual_hue"], v["height_error"], v["panel_error"],
+             v["color_score"], v["height_score"], v["health_index"], v["status"],
+             (notes or "").strip(), int(validation_id)),
         )
 
 
@@ -756,13 +821,15 @@ def fetch_validation_pairs() -> list:
                 r.avg_height AS cv_height,
                 r.height_report AS cv_height_report,
                 r.avg_hue AS cv_hue,
+                r.variety_id,
                 r.lab_l AS cv_lab_l,
                 r.lab_a AS cv_lab_a,
                 r.lab_b AS cv_lab_b,
                 v.manual_height,
+                v.manual_panel,
                 v.manual_hue,
                 v.height_error,
-                v.hue_error,
+                v.panel_error,
                 v.color_score,
                 v.height_score,
                 v.health_index,
@@ -774,21 +841,37 @@ def fetch_validation_pairs() -> list:
             ORDER BY v.created_at DESC, v.id DESC
             """
         ).fetchall()
-    return [dict(row) for row in rows]
+        varieties = {v["id"]: v for v in conn.execute("SELECT * FROM varieties").fetchall()}
+    pairs = []
+    for row in rows:
+        d = dict(row)
+        v = varieties.get(d.pop("variety_id"))
+        bands = _row_colour(v)["bands"] if v is not None else lcc_bands()
+        d["cv_panel"] = panel_of_hue(float(d["cv_hue"]), bands)
+        pairs.append(d)
+    return pairs
 
 
 def validation_metrics() -> dict:
-    """Live MAE / RMSE of the CV readings against the manual reference readings.
+    """Live MAE / RMSE of the CV readings against the reference readings.
 
-    Height error only counts pairs whose CV height was actually measured from
-    the image; a record holding the placeholder would make the error mean
-    nothing. n_height says how many pairs that leaves.
+    Height error is in centimetres and only counts pairs whose CV height was
+    actually measured from the image; a record holding the placeholder would
+    make the error mean nothing. n_height says how many pairs that leaves.
+
+    Colour error is in Leaf Color Chart panel steps, alongside the percentage
+    of captures where the app and the validator picked the same panel.
+    n_panel says how many pairs that covers.
     """
     rows = fetch_validation_pairs()
     n = len(rows)
     measured = [r for r in rows if r.get("cv_height_report") != HEIGHT_NOT_MEASURED]
     height_errors = [float(r["height_error"]) for r in measured]
-    hue_errors = [float(r["hue_error"]) for r in rows]
+    # Colour error is in Leaf Color Chart panel steps. A CV hue that fell in a
+    # gap between bands has no panel, so it is left out of the colour figures.
+    paneled = [r for r in rows if r.get("panel_error") is not None]
+    panel_errors = [float(r["panel_error"]) for r in paneled]
+    matched = sum(1 for e in panel_errors if e == 0)
 
     def mae(errs):
         return sum(abs(e) for e in errs) / len(errs) if errs else None
@@ -801,8 +884,12 @@ def validation_metrics() -> dict:
         "n_height": len(measured),
         "height_mae": mae(height_errors),
         "height_rmse": rmse(height_errors),
-        "hue_mae": mae(hue_errors),
-        "hue_rmse": rmse(hue_errors),
+        "n_panel": len(paneled),
+        "panel_matched": matched,
+        "panel_mae": mae(panel_errors),
+        "panel_rmse": rmse(panel_errors),
+        # Chapter 3's percentage of agreement: agreed ÷ total × 100
+        "panel_agreement": 100.0 * matched / len(panel_errors) if panel_errors else None,
     }
 
 
@@ -1280,13 +1367,31 @@ def _seed_and_migrate() -> bool:
                 (json.dumps(now),),
             )
 
+        # Field map: every plot belongs to a field. Databases filled in before
+        # the map could hold more than one site keep their plots together in
+        # the first field, so nothing moves on the map after an update.
+        if not conn.execute(
+                "SELECT 1 FROM app_settings WHERE key = 'migration.sites'").fetchone():
+            if conn.execute("SELECT COUNT(*) FROM sites").fetchone()[0] == 0:
+                conn.execute(
+                    "INSERT INTO sites (name, path, created_at) VALUES (?, ?, ?)",
+                    (EXAMPLE_SITE[0], json.dumps(EXAMPLE_SITE[1]), now))
+            first = conn.execute("SELECT id FROM sites ORDER BY id").fetchone()["id"]
+            conn.execute("UPDATE plots SET site_id = ? WHERE site_id IS NULL", (first,))
+            conn.execute(
+                "INSERT INTO app_settings (key, value) VALUES ('migration.sites', ?)",
+                (json.dumps(now),))
+
         # Field map: start with the example plot from the PhilRice test field.
         if not conn.execute(
                 "SELECT 1 FROM app_settings WHERE key = 'migration.example_plot'").fetchone():
             if conn.execute("SELECT COUNT(*) FROM plots").fetchone()[0] == 0:
+                site = conn.execute("SELECT id FROM sites ORDER BY id").fetchone()
                 conn.execute(
-                    "INSERT INTO plots (name, variety_id, corners, created_at) VALUES (?, ?, ?, ?)",
-                    (EXAMPLE_PLOT[0], current["id"], json.dumps(EXAMPLE_PLOT[1]), now))
+                    "INSERT INTO plots (name, variety_id, corners, created_at, site_id) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (EXAMPLE_PLOT[0], current["id"], json.dumps(EXAMPLE_PLOT[1]), now,
+                     site["id"] if site else None))
             conn.execute(
                 "INSERT INTO app_settings (key, value) VALUES ('migration.example_plot', ?)",
                 (json.dumps(now),))
@@ -1313,6 +1418,25 @@ def _seed_and_migrate() -> bool:
             conn.execute("INSERT INTO app_settings (key, value) VALUES ('migration.date_ids', ?)",
                          (json.dumps(now),))
 
+        # Readings taken when the validator typed a hue by hand: keep the data
+        # by turning each stored hue into the panel it falls in, once.
+        if not conn.execute(
+                "SELECT 1 FROM app_settings WHERE key = 'migration.validation_panels'").fetchone():
+            for row in conn.execute(
+                    "SELECT v.id, v.manual_hue, r.variety_id FROM validation_readings AS v "
+                    "JOIN records AS r ON r.id = v.record_id "
+                    "WHERE v.manual_panel IS NULL").fetchall():
+                vrow = conn.execute("SELECT * FROM varieties WHERE id = ?",
+                                    (row["variety_id"],)).fetchone()
+                bands = _row_colour(vrow)["bands"] if vrow is not None else lcc_bands()
+                panel = panel_of_hue(float(row["manual_hue"] or 0), bands) or HEALTHY_PANEL
+                conn.execute("UPDATE validation_readings SET manual_panel = ? WHERE id = ?",
+                             (panel, row["id"]))
+            conn.execute(
+                "INSERT INTO app_settings (key, value) "
+                "VALUES ('migration.validation_panels', ?)", (json.dumps(now),))
+            changed = True
+
         # Persist the rover settings the first time so later edits have a row.
         for key, (kind, default, _lo, _hi) in ROVER_SETTINGS.items():
             conn.execute(
@@ -1333,6 +1457,12 @@ def _seed_and_migrate() -> bool:
 # about 18 m from the example plot).
 MAX_PLOT_DISTANCE_M = 25.0
 PLOT_NAME_MAX = 30
+
+SITE_NAME_MAX = 40
+
+# The PhilRice test field, added on the first run: name, then the rover's
+# driving line along the air strip (start and end, measured with the NEO-6M).
+EXAMPLE_SITE = ("PhilRice", [[15.671480, 120.894465], [15.671213, 120.896185]])
 
 # The plot from the PhilRice test field, added on the first run.
 EXAMPLE_PLOT = ("Plot 1", [[15.671253, 120.894869], [15.671240, 120.894940],
@@ -1377,17 +1507,102 @@ def _distance_to_plot_m(lat, lon, corners) -> float:
 
 def _plot_dict(row) -> dict:
     return {"id": row["id"], "name": row["name"], "variety_id": row["variety_id"],
-            "corners": json.loads(row["corners"])}
+            "corners": json.loads(row["corners"]), "site_id": row["site_id"]}
 
 
-def list_plots() -> list:
+def _site_dict(row) -> dict:
+    try:
+        path = json.loads(row["path"]) if row["path"] else []
+    except ValueError:
+        path = []
+    return {"id": row["id"], "name": row["name"], "path": path}
+
+
+def list_sites() -> list:
     with _connect() as conn:
-        rows = conn.execute("SELECT * FROM plots ORDER BY name COLLATE NOCASE").fetchall()
+        rows = conn.execute("SELECT * FROM sites ORDER BY id").fetchall()
+    return [_site_dict(r) for r in rows]
+
+
+def default_site_id():
+    """The site a plot goes into when no site was chosen (the oldest one)."""
+    with _connect() as conn:
+        row = conn.execute("SELECT id FROM sites ORDER BY id LIMIT 1").fetchone()
+    return row["id"] if row else None
+
+
+def _clean_site(name, path):
+    name = " ".join(str(name or "").split())
+    if not name:
+        raise ValueError("Give the site a name.")
+    if len(name) > SITE_NAME_MAX:
+        raise ValueError(f"Keep the site name to {SITE_NAME_MAX} characters or fewer.")
+    pts = []
+    for lat, lon in (path or []):
+        try:
+            lat, lon = float(lat), float(lon)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Each path point needs a latitude and a longitude.") from exc
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError(f"{lat}, {lon} is not a valid coordinate.")
+        pts.append([lat, lon])
+    if pts and len(pts) < 2:
+        raise ValueError("The rover path needs 2 points, or none at all.")
+    return name, pts
+
+
+def save_site(site_id, name, path=None) -> dict:
+    """Create (site_id None) or rename a site and set its rover path."""
+    name, pts = _clean_site(name, path)
+    try:
+        with _connect() as conn:
+            if site_id is None:
+                cur = conn.execute(
+                    "INSERT INTO sites (name, path, created_at) VALUES (?, ?, ?)",
+                    (name, json.dumps(pts), _now()))
+                site_id = cur.lastrowid
+            else:
+                if not conn.execute("SELECT 1 FROM sites WHERE id = ?", (int(site_id),)).fetchone():
+                    raise ValueError("That site no longer exists.")
+                conn.execute("UPDATE sites SET name = ?, path = ? WHERE id = ?",
+                             (name, json.dumps(pts), int(site_id)))
+    except sqlite3.IntegrityError as exc:
+        raise ValueError(f'A site named "{name}" already exists.') from exc
+    return next(f for f in list_sites() if f["id"] == int(site_id))
+
+
+def delete_site(site_id) -> None:
+    """Delete an empty site. Its plots have to go first, so that no capture
+    quietly loses the plot it was judged in."""
+    site_id = int(site_id)
+    with _connect() as conn:
+        if not conn.execute("SELECT 1 FROM sites WHERE id = ?", (site_id,)).fetchone():
+            raise ValueError("That site no longer exists.")
+        if conn.execute("SELECT COUNT(*) FROM sites").fetchone()[0] <= 1:
+            raise ValueError("This is the only site. Add another one before deleting it.")
+        left = conn.execute("SELECT COUNT(*) FROM plots WHERE site_id = ?", (site_id,)).fetchone()[0]
+        if left:
+            raise ValueError(f"Delete this site's {left} plot(s) first.")
+        conn.execute("DELETE FROM sites WHERE id = ?", (site_id,))
+
+
+def list_plots(site_id=None) -> list:
+    """Every plot, or only one site's plots when site_id is given."""
+    with _connect() as conn:
+        if site_id is None:
+            rows = conn.execute("SELECT * FROM plots ORDER BY name COLLATE NOCASE").fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM plots WHERE site_id = ? "
+                                "ORDER BY name COLLATE NOCASE", (int(site_id),)).fetchall()
     return [_plot_dict(r) for r in rows]
 
 
 def nearest_plot(gps_text, plots=None):
-    """The plot a capture at this GPS position belongs to, or None."""
+    """The plot a capture at this GPS position belongs to, or None.
+
+    Every site's plots are searched, not just the one open on the map: a
+    capture's GPS position is a real place, so it lands in whichever plot it
+    was actually taken in. Two sites more than 25 m apart cannot collide."""
     pos = parse_gps(gps_text)
     if pos is None:
         return None
@@ -1421,17 +1636,26 @@ def _clean_plot(name, corners, variety_id):
     return name, pts, (int(variety_id) if variety_id is not None else None)
 
 
+def _check_site(site_id):
+    """The id of an existing field, or the default field when none was given."""
+    if site_id is None:
+        return default_site_id()
+    with _connect() as conn:
+        if not conn.execute("SELECT 1 FROM sites WHERE id = ?", (int(site_id),)).fetchone():
+            raise ValueError("That site no longer exists.")
+    return int(site_id)
+
+
 def reassign_plots() -> int:
     """Put every record with a GPS fix in its nearest plot again, and judge it
     against that plot's variety (if the plot has one). Called after plots are
-    added, moved, deleted or given another variety. Records edited by hand in
-    the Records tab (manual = 1) are left alone. Record IDs do not change."""
+    added, moved, deleted or given another variety. Record IDs do not change."""
     plots = list_plots()
     names = {v["id"]: v["name"] for v in list_varieties()}
     changed, touched_varieties = 0, set()
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT id, gps, plot, plot_id, variety_id FROM records WHERE manual = 0").fetchall()
+            "SELECT id, gps, plot, plot_id, variety_id FROM records").fetchall()
         for r in rows:
             if parse_gps(r["gps"]) is None:
                 continue
@@ -1453,21 +1677,27 @@ def reassign_plots() -> int:
     return changed
 
 
-def save_plot(plot_id, name, corners, variety_id) -> dict:
-    """Create (plot_id None) or update a plot, then re-sort the records."""
+def save_plot(plot_id, name, corners, variety_id, site_id=None) -> dict:
+    """Create (plot_id None) or update a plot, then re-sort the records.
+
+    Leaving site_id out puts a new plot in the default site and leaves an
+    existing plot in the field it is already in."""
     name, pts, variety_id = _clean_plot(name, corners, variety_id)
+    site_id = _check_site(site_id)
     try:
         with _connect() as conn:
             if plot_id is None:
                 cur = conn.execute(
-                    "INSERT INTO plots (name, variety_id, corners, created_at) VALUES (?, ?, ?, ?)",
-                    (name, variety_id, json.dumps(pts), _now()))
+                    "INSERT INTO plots (name, variety_id, corners, created_at, site_id) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (name, variety_id, json.dumps(pts), _now(), site_id))
                 plot_id = cur.lastrowid
             else:
                 if not conn.execute("SELECT 1 FROM plots WHERE id = ?", (int(plot_id),)).fetchone():
                     raise ValueError("That plot no longer exists.")
-                conn.execute("UPDATE plots SET name = ?, variety_id = ?, corners = ? WHERE id = ?",
-                             (name, variety_id, json.dumps(pts), int(plot_id)))
+                conn.execute("UPDATE plots SET name = ?, variety_id = ?, corners = ?, "
+                             "site_id = COALESCE(?, site_id) WHERE id = ?",
+                             (name, variety_id, json.dumps(pts), site_id, int(plot_id)))
                 conn.execute("UPDATE records SET plot = ? WHERE plot_id = ?", (name, int(plot_id)))
     except sqlite3.IntegrityError as exc:
         raise ValueError(f'A plot named "{name}" already exists.') from exc
@@ -1524,11 +1754,13 @@ def _color_and_height(r, v) -> dict:
     }
 
 
-def map_overview(day: str | None) -> dict:
-    """Everything the Field map tab shows for one inspection day.
+def map_overview(day: str | None, site_id=None) -> dict:
+    """Everything the Field map tab shows for one site on one inspection day.
 
     Each plot gets its captures from that day (newest first). The plot's
     summary is its newest capture; a plot with none that day says "No data".
+    Leaving site_id out shows every site's plots together, which is what the
+    desktop app does; the web map always asks for one site.
     """
     dates = capture_dates()
     if day not in dates:
@@ -1542,16 +1774,30 @@ def map_overview(day: str | None) -> dict:
     for r in recs:
         by_plot.setdefault(r["plot_id"], []).append(
             _color_and_height(r, varieties.get(r["variety_id"])))
+    sites = list_sites()
+    if site_id is not None and not any(f["id"] == int(site_id) for f in sites):
+        site_id = None                      # the site was deleted in another tab
+    shown = list_plots(site_id)
     plots = []
-    for p in list_plots():
+    for p in shown:
         v = varieties.get(p["variety_id"])
         caps = by_plot.get(p["id"], [])
         plots.append({**p, "variety": v["name"] if v else None,
                       "latest": caps[0] if caps else None, "captures": caps})
-    # Every capture of the day with a GPS fix, for the pins on the map.
-    pins = [c for caps in by_plot.values() for c in caps if c["lat"] is not None]
+    # Pins are the day's captures inside the plots on screen, so opening one
+    # site does not scatter pins from another site across the map.
+    on_screen = {p["id"] for p in shown}
+    pins = [c for pid, caps in by_plot.items() if pid in on_screen
+            for c in caps if c["lat"] is not None]
+    # The rover path belongs to the site. With no site chosen, show the
+    # default site's path so the desktop map looks the same as before.
+    chosen = next((f for f in sites if site_id is not None and f["id"] == int(site_id)),
+                  sites[0] if sites else None)
     return {"dates": dates, "date": day, "plots": plots, "pins": pins,
-            "unassigned": len(by_plot.get(None, []))}
+            "unassigned": len(by_plot.get(None, [])),
+            "sites": sites,
+            "site_id": chosen["id"] if chosen else None,
+            "path": chosen["path"] if chosen else []}
 
 
 # ---------------------------------------------------------------------------
@@ -1564,12 +1810,10 @@ def update_record(record_id, plot_choice, variety_id, gps, height="keep") -> dic
     """Change where a record belongs, what it is judged against, and its height.
 
     height: a number (cm), None (not measured), or "keep" to leave it as is.
-    A height that differs from the stored one is marked as entered by hand
-    and its min/max are cleared, since nothing measured them.
+    A height typed here clears its min/max, since nothing measured them.
 
     plot_choice: "auto" (nearest plot to the GPS, as for a new capture),
-    "none" (no plot), or a plot id. A record set to a plot by hand, or to
-    "none", is marked manual so later plot edits don't move it.
+    "none" (no plot), or a plot id.
     """
     gps = " ".join(str(gps or "").split())
     if gps and parse_gps(gps) is None:
@@ -1583,18 +1827,17 @@ def update_record(record_id, plot_choice, variety_id, gps, height="keep") -> dic
         raise ValueError("That record no longer exists.")
 
     if plot_choice == "auto":
-        manual = 0
         match = nearest_plot(gps)
         plot_id, plot = (match["id"], match["name"]) if match else (None, UNASSIGNED_PLOT)
         if match and match["variety_id"] is not None:
             variety = get_judging_variety(match["variety_id"]) or variety
     elif plot_choice == "none":
-        manual, plot_id, plot = 1, None, UNASSIGNED_PLOT
+        plot_id, plot = None, UNASSIGNED_PLOT
     else:
         chosen = next((p for p in list_plots() if p["id"] == int(plot_choice)), None)
         if chosen is None:
             raise ValueError("That plot no longer exists.")
-        manual, plot_id, plot = 1, chosen["id"], chosen["name"]
+        plot_id, plot = chosen["id"], chosen["name"]
 
     # Height
     old_measured = old["height_report"] != HEIGHT_NOT_MEASURED
@@ -1612,20 +1855,20 @@ def update_record(record_id, plot_choice, variety_id, gps, height="keep") -> dic
 
     with _connect() as conn:
         conn.execute(
-            "UPDATE records SET gps = ?, plot = ?, plot_id = ?, variety_id = ?, variant = ?, "
-            "manual = ? WHERE id = ?",
-            (gps, plot, plot_id, variety["id"], variety["name"], manual, record_id))
+            "UPDATE records SET gps = ?, plot = ?, plot_id = ?, variety_id = ?, variant = ? "
+            "WHERE id = ?",
+            (gps, plot, plot_id, variety["id"], variety["name"], record_id))
         if height != "keep":
             if height is None:
                 conn.execute(
                     "UPDATE records SET avg_height = ?, height_report = ?, min_height = NULL, "
-                    "max_height = NULL, height_manual = 0 WHERE id = ?",
+                    "max_height = NULL WHERE id = ?",
                     (DEFAULT_AVG_HEIGHT, HEIGHT_NOT_MEASURED, record_id))
             else:
                 # "healthy" is a placeholder; the re-judge below sets the real verdict.
                 conn.execute(
-                    "UPDATE records SET avg_height = ?, height_report = 'healthy', min_height = NULL, "
-                    "max_height = NULL, height_manual = 1 WHERE id = ?",
+                    "UPDATE records SET avg_height = ?, height_report = 'healthy', "
+                    "min_height = NULL, max_height = NULL WHERE id = ?",
                     (height, record_id))
     # Re-judge against the (possibly new) variety; the old one's records too.
     for vid in {old["variety_id"], variety["id"]} - {None}:

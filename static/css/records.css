@@ -1,0 +1,52 @@
+/* ========================================
+   RECORD LIST
+   ======================================== */
+.records-list { display: flex; flex-direction: column; max-height: 62vh; overflow-y: auto; }
+.rec-header, .rec-summary {
+  display: grid;
+  grid-template-columns: 1.1fr 1.5fr 1fr 1.2fr 1.1fr 1.3fr;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+}
+.rec-header { border-bottom: 1px solid var(--line); font-size: 11px; font-weight: 600; color: var(--muted); }
+.rec-item { border-bottom: 1px solid var(--line); }
+.rec-summary { cursor: pointer; font-size: 13px; border-radius: 8px; }
+.rec-summary:hover { background: var(--hover); }
+.rec-summary:active { background: var(--press); }
+.rec-item.expanded .rec-summary { background: var(--bg); }
+.rec-detail {
+  display: none;
+  background: var(--bg);
+  border-radius: 10px;
+  margin: 4px 0 8px;
+  padding: 12px 16px;
+  gap: 18px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.rec-item.expanded .rec-detail { display: flex; }
+.rec-actions { flex-basis: 100%; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.rec-actions .grow { flex: 1; }
+.rec-path { flex-basis: 100%; font-size: 11px; color: var(--muted); word-break: break-all; }
+.rec-thumb {
+  width: 130px;
+  height: 96px;
+  background: #070a08;
+  border-radius: 8px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+/* ========================================
+   EDIT FORM
+   ======================================== */
+.rec-edit { flex-basis: 100%; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.rec-edit[hidden] { display: none; }
+.rec-edit label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); font-weight: 600; }
+.rec-edit select, .rec-edit input {
+  background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+  padding: 7px 9px; font: inherit;
+}
+.rec-edit .rec-actions { grid-column: 1 / -1; }
+@media (max-width: 700px) { .rec-edit { grid-template-columns: 1fr; } }

@@ -4,27 +4,28 @@ from PySide6.QtWidgets import (
     QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 )
 
-# Modern Dark Botanical / Agritech Palette
-BG = "#0b0f0d"
-CARD = "#131916"
-CARD_ALT = "#18201c"
-LINE = "#232e28"
-TEXT = "#f3f6f4"
-MUTED = "#8fa196"
-GREEN = "#2ea043"
-GREEN_DARK = "#196c2e"
-GOOD = "#3fb950"
+# Palette from the November build. Flat colors only: no gradients or glow.
+BG = "#151515"
+CARD = "#1a1a19"
+CARD_ALT = "#212120"
+LINE = "#2d2d2d"
+TEXT = "#f0efec"
+MUTED = "#b9b8ae"
+GREEN = "#3b6d11"
+GREEN_DARK = "#27500a"
+GOOD = "#12a812"
 
-RED_BG, RED_TEXT, RED_LINE, RED_PIN = "#2d1215", "#ff7b72", "#5c2126", "#f85149"
-WARN_BG, WARN_TEXT, WARN_LINE = "#2e210b", "#e3b341", "#5c4214"
-BLUE_BG, BLUE_TEXT, BLUE = "#0d233a", "#79c0ff", "#388bfd"
+RED_BG, RED_TEXT, RED_LINE, RED_PIN = "#3c0e0e", "#ec7e7e", "#5a1c1c", "#a32d2d"
+WARN_BG, WARN_TEXT, WARN_LINE = "#311a00", "#d89400", "#4a2c00"
+BLUE_BG, BLUE_TEXT, BLUE = "#032042", "#6b9fdc", "#378add"
 
+# (background, text, border). Border matches the background so chips are flat pills.
 CHIP_COLORS = {
-    "gray":   ("#18201c", MUTED, "#26332c"),
-    "green":  ("#0f2918", GOOD, "#1f5730"),
-    "orange": (WARN_BG, WARN_TEXT, WARN_LINE),
-    "red":    (RED_BG, RED_TEXT, RED_LINE),
-    "blue":   (BLUE_BG, BLUE_TEXT, "#1f4772"),
+    "gray":   ("#262625", MUTED, "#262625"),
+    "green":  ("#11260f", GOOD, "#11260f"),
+    "orange": (WARN_BG, WARN_TEXT, WARN_BG),
+    "red":    (RED_BG, RED_TEXT, RED_BG),
+    "blue":   (BLUE_BG, BLUE_TEXT, BLUE_BG),
 }
 
 # Calibrated to IRRI 4-panel LCC standards for standard inbreds (NSIC Rc 222 / Tubigan 18)
@@ -32,263 +33,183 @@ STANDARDS = {
     "variety": "NSIC Rc 222 (Tubigan 18)",
     "hue": (48, 75),  # Healthy/Optimal greenness band (LCC Panels 4 & 5)
     "height": (98, 101),
-    "pole": 1.2,
+    "camera_distance": 1.0,  # camera to crop row, m (measured with a tape)
+    "camera_tilt": 0.0,   # camera's fixed downward tilt (degrees)
+    "crop_offset": 0.0,   # how far below the rover's ground the plants stand (m)
+    "pole": 0.5,  # camera height above ground (m): mounted below the plant tops
     "gps_n": 5,
     "tilt": 15,
-    "auto_drive_s": 5,  # Autonomous Train Drive interval (seconds)
+    "auto_drive_s": 5,  # desktop app's Auto Train Drive interval (seconds)
     "sec_per_meter": 3.0,  # Speed calibration: seconds per meter in instructed roving
+    # Leaf Color Chart panel bands (OpenCV hue 0-179), inclusive whole numbers.
+    # Panel 4 is the healthy band and always mirrors STANDARDS["hue"].
+    "lcc_panels": {2: (30, 41), 3: (42, 47), 4: (48, 75), 5: (76, 85)},
+    # PhilRice: an LCC reading of 4 or more needs no extra nitrogen, so Panel 5
+    # (dark green) counts as healthy unless the variety turns this off.
+    "p5_healthy": True,
+    # Health Index weight of leaf colour (%); height gets the rest (paper: 70/30).
+    "color_weight": 70,
 }
 
+# ---------------------------------------------------------------------------
+# Leaf Color Chart bands: one rule shared by vision.py (the verdict shown after
+# Evaluate) and database.py (the status stored with the record), so the two can
+# never disagree.
+# ---------------------------------------------------------------------------
+LCC_PANELS = (
+    (2, "Panel 2 - Yellowish", "yellowish"),
+    (3, "Panel 3 - Yellow Green", "yellow green"),
+    (4, "Panel 4 - Healthy Green", "healthy green"),
+    (5, "Panel 5 - Dark Green", "dark green"),
+)
+HEALTHY_PANEL = 4
+HUE_LIMITS = (0, 179)   # OpenCV 8-bit hue
+
+
+def in_band(hue: float, lo: float, hi: float) -> bool:
+    """Bands are whole numbers shown inclusively (48 to 75), but medians are
+    fractional: 75.6 still belongs to 75. So a band covers lo <= hue < hi + 1,
+    and adjacent bands (41 | 42) leave no gap for a median like 41.5."""
+    return lo <= hue < hi + 1
+
+
+def default_lcc_panels(lo: int, hi: int) -> dict:
+    """Panels 2, 3 and 5 laid out around a given healthy band."""
+    lo, hi = int(lo), int(hi)
+    p3 = (42, lo - 1) if lo - 1 >= 42 else (max(0, lo - 6), lo - 1)
+    p2 = (30, 41) if p3[0] >= 42 else (max(0, p3[0] - 12), p3[0] - 1)
+    p5 = (hi + 1, max(hi + 1, 85))
+    return {2: p2, 3: p3, 4: (lo, hi), 5: p5}
+
+
+def lcc_bands() -> dict:
+    """The current standard's bands. Panel 4 always comes from STANDARDS["hue"]
+    so code that edits only the healthy band still takes effect."""
+    lo, hi = STANDARDS["hue"]
+    bands = dict(STANDARDS.get("lcc_panels") or default_lcc_panels(lo, hi))
+    bands[HEALTHY_PANEL] = (int(lo), int(hi))
+    return bands
+
+
+def healthy_panels(p5_healthy: bool | None = None) -> tuple:
+    """Panels that count as healthy: 4, plus 5 when the variety says so."""
+    if p5_healthy is None:
+        p5_healthy = STANDARDS.get("p5_healthy", True)
+    return (HEALTHY_PANEL, 5) if p5_healthy else (HEALTHY_PANEL,)
+
+
+def hue_is_healthy(hue: float, bands: dict, p5_healthy: bool | None = None) -> bool:
+    return any(in_band(hue, *bands[n]) for n in healthy_panels(p5_healthy))
+
+
+def healthy_hue_span(bands: dict, p5_healthy: bool | None = None) -> tuple:
+    """(low, high) hue covered by the healthy panels, for the Health Index."""
+    ns = healthy_panels(p5_healthy)
+    return min(bands[n][0] for n in ns), max(bands[n][1] for n in ns)
+
+
+def classify_hue_bands(hue: float, bands: dict,
+                       p5_healthy: bool | None = None) -> tuple[str, str, str]:
+    """(panel, tone, status) for a median hue. The healthy panels are tested
+    first so a hue inside them can never read as another panel."""
+    names = {n: (panel, tone) for n, panel, tone in LCC_PANELS}
+    healthy = healthy_panels(p5_healthy)
+    order = list(healthy) + [n for n, _p, _t in LCC_PANELS if n not in healthy]
+    for n in order:
+        lo, hi = bands[n]
+        if in_band(hue, lo, hi):
+            panel, tone = names[n]
+            return panel, tone, "Healthy" if n in healthy else "Needs Inspection"
+    return "Out of range", "out of range", "Needs Inspection"
+
+
 APP_QSS = f"""
-* {{
-    font-family: "Inter", "Segoe UI", "SF Pro Display", "Helvetica Neue", Arial, sans-serif;
-    outline: none;
-}}
+* {{ font-family: "Inter", "Segoe UI", "Helvetica Neue", Arial, sans-serif; }}
 QWidget#root {{ background: {BG}; }}
 QStackedWidget {{ background: transparent; }}
 QLabel {{ background: transparent; color: {TEXT}; font-size: 13px; }}
 
-QFrame[card="true"] {{
-    background: {CARD};
-    border: 1px solid {LINE};
-    border-radius: 16px;
-}}
-QFrame[inset="true"] {{
-    background: #0e1411;
-    border: 1px solid #1c2621;
-    border-radius: 12px;
-}}
+QFrame[card="true"]  {{ background: {CARD}; border-radius: 14px; }}
+QFrame[inset="true"] {{ background: {BG};   border-radius: 10px; }}
 
 QPushButton[nav="true"] {{
-    text-align: left;
-    padding: 10px 14px;
-    color: #c9d6ce;
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 12px;
-    font-size: 13px;
-    font-weight: 600;
-}}
-QPushButton[nav="true"]:hover {{
-    background: rgba(46, 160, 67, 0.12);
-    color: #ffffff;
-    border: 1px solid rgba(46, 160, 67, 0.25);
-}}
-QPushButton[nav="true"]:checked {{
-    background: {GREEN};
-    color: #ffffff;
-    border: 1px solid #3fb950;
-}}
+    text-align: left; padding: 9px 12px; color: #e3eed8; background: transparent;
+    border: none; border-radius: 17px; font-size: 13px; font-weight: 600; }}
+QPushButton[nav="true"]:hover   {{ background: rgba(255,255,255,0.10); }}
+QPushButton[nav="true"]:pressed {{ background: rgba(0,0,0,0.15); }}
+QPushButton[nav="true"]:checked {{ background: #ffffff; color: {GREEN_DARK}; }}
 
 QPushButton[btn="dark"] {{
-    background: #171f1b;
-    color: {TEXT};
-    border: 1px solid {LINE};
-    border-radius: 10px;
-    padding: 6px 14px;
-    min-height: 22px;
-    font-size: 13px;
-    font-weight: 600;
-}}
-QPushButton[btn="dark"]:hover {{
-    background: #1f2924;
-    border: 1px solid #34463c;
-}}
-QPushButton[btn="dark"]:pressed {{
-    background: #121815;
-}}
+    background: {BG}; color: {TEXT}; border: 1px solid {LINE}; border-radius: 10px;
+    padding: 8px 14px; font-size: 13px; font-weight: 600; }}
+QPushButton[btn="dark"]:hover    {{ background: #232322; border-color: #3a3a39; }}
+QPushButton[btn="dark"]:pressed  {{ background: #2c2c2b; }}
+QPushButton[btn="dark"]:checked  {{ background: {GREEN}; color: #ffffff; border-color: {GREEN}; }}
+QPushButton[btn="dark"]:disabled {{ color: #818181; }}
 
 QPushButton[btn="primary"] {{
-    background: {GREEN};
-    color: #ffffff;
-    border: 1px solid #3fb950;
-    border-radius: 10px;
-    padding: 6px 14px;
-    min-height: 22px;
-    font-size: 13px;
-    font-weight: 700;
-}}
-QPushButton[btn="primary"]:hover {{
-    background: #36b54d;
-    border: 1px solid #56d364;
-}}
-QPushButton[btn="primary"]:pressed {{
-    background: {GREEN_DARK};
-}}
-QPushButton[btn="primary"]:disabled {{
-    background: #16241a;
-    color: #58695e;
-    border: 1px solid #1f3325;
-}}
+    background: {GREEN}; color: #ffffff; border: none; border-radius: 10px;
+    padding: 9px 14px; font-size: 13px; font-weight: 600; }}
+QPushButton[btn="primary"]:hover    {{ background: #4a8516; }}
+QPushButton[btn="primary"]:pressed  {{ background: #315c0e; }}
+QPushButton[btn="primary"]:disabled {{ background: #293f16; color: #818181; }}
 
 QPushButton[btn="pad"] {{
-    background: #161e1a;
-    color: {TEXT};
-    border: 1px solid #28362e;
-    border-radius: 14px;
-    font-size: 16px;
-    font-weight: 700;
-}}
-QPushButton[btn="pad"]:hover {{
-    background: #1f2b25;
-    border: 1px solid {GREEN};
-    color: #ffffff;
-}}
-QPushButton[btn="pad"]:pressed {{
-    background: {GREEN};
-    border: 1px solid #56d364;
-    color: #ffffff;
-}}
+    background: {BG}; color: {TEXT}; border: 1px solid {LINE}; border-radius: 19px; font-size: 15px; }}
+QPushButton[btn="pad"]:hover   {{ background: #252524; border-color: #3a3a39; }}
+QPushButton[btn="pad"]:pressed {{ background: {GREEN}; border-color: {GREEN}; color: #ffffff; }}
+QPushButton[btn="pad"][active="true"] {{ background: {GREEN}; border-color: {GREEN}; color: #ffffff; }}
 
 QPushButton[btn="seg"] {{
-    background: transparent;
-    color: {MUTED};
-    border: none;
-    border-radius: 12px;
-    padding: 7px 20px;
-    font-size: 13px;
-    font-weight: 600;
-}}
-QPushButton[btn="seg"]:hover {{
-    color: {TEXT};
-}}
-QPushButton[btn="seg"]:checked {{
-    background: {GREEN};
-    color: #ffffff;
-}}
+    background: transparent; color: {MUTED}; border: none; border-radius: 14px;
+    padding: 6px 18px; font-size: 13px; font-weight: 600; }}
+QPushButton[btn="seg"]:hover   {{ background: #232322; color: {TEXT}; }}
+QPushButton[btn="seg"]:pressed {{ background: #2c2c2b; }}
+QPushButton[btn="seg"]:checked {{ background: {GREEN}; color: #ffffff; }}
 
 QPushButton[btn="filter"] {{
-    background: {CARD};
-    color: {TEXT};
-    border: 1px solid {LINE};
-    border-radius: 12px;
-    padding: 7px 14px;
-    font-size: 12px;
-    font-weight: 600;
-}}
-QPushButton[btn="filter"]:hover {{
-    background: {CARD_ALT};
-    border: 1px solid #324239;
-}}
+    background: {CARD}; color: {MUTED}; border: none; border-radius: 14px;
+    padding: 7px 14px; font-size: 12px; font-weight: 600; }}
+QPushButton[btn="filter"]:hover   {{ background: #232322; color: {TEXT}; }}
+QPushButton[btn="filter"]:pressed {{ background: #2c2c2b; }}
 QPushButton[btn="filter-red"] {{
-    background: {RED_BG};
-    color: {RED_TEXT};
-    border: 1px solid {RED_LINE};
-    border-radius: 12px;
-    padding: 7px 14px;
-    font-size: 12px;
-    font-weight: 600;
-}}
+    background: {RED_BG}; color: {RED_TEXT}; border: none; border-radius: 14px;
+    padding: 7px 14px; font-size: 12px; font-weight: 600; }}
+QPushButton[btn="filter-red"]:hover {{ background: #4a1414; }}
 
-QFrame[row="true"] {{
-    background: {CARD};
-    border: none;
-    border-bottom: 1px solid #1e2923;
-}}
-QFrame[row="true"]:hover {{
-    background: #19231e;
-}}
-QFrame[row="true"][selected="true"] {{
-    background: #1a2720;
-    border-radius: 10px;
-    border: 1px solid #2d4537;
-}}
+QFrame[row="true"] {{ background: transparent; border: none; border-bottom: 1px solid {LINE}; }}
+QFrame[row="true"]:hover {{ background: #1f1f1e; }}
+QFrame[row="true"][selected="true"] {{ background: {BG}; border-radius: 8px; border-bottom: 1px solid {LINE}; }}
 
-QProgressBar {{
-    background: #18211d;
-    border: 1px solid #222e28;
-    border-radius: 4px;
-    min-height: 6px;
-    max-height: 6px;
-}}
-QProgressBar::chunk {{
-    background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 {GREEN}, stop:1 {BLUE});
-    border-radius: 3px;
-}}
+QProgressBar {{ background: #333332; border: none; border-radius: 2px; min-height: 4px; max-height: 4px; }}
+QProgressBar::chunk {{ background: {BLUE}; border-radius: 2px; }}
 
 QSpinBox, QDoubleSpinBox, QLineEdit {{
-    background: #0e1411;
-    border: 1px solid #28362e;
-    border-radius: 8px;
-    color: {TEXT};
-    padding: 4px 8px;
-    font-size: 13px;
-    font-weight: 600;
-    selection-background-color: {GREEN};
-    selection-color: #ffffff;
-}}
-QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {{
-    border: 1px solid {GREEN};
-}}
+    background: {CARD}; border: 1px solid #555554; border-radius: 8px; color: {TEXT};
+    padding: 4px 8px; font-size: 13px; selection-background-color: {GREEN}; selection-color: #ffffff; }}
+QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover {{ border-color: #6a6a68; }}
+QSpinBox:focus, QDoubleSpinBox:focus, QLineEdit:focus {{ border-color: {GREEN}; }}
 QSpinBox::up-button, QSpinBox::down-button,
-QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{
-    width: 0px;
-    height: 0px;
-    border: none;
-    background: transparent;
-}}
+QDoubleSpinBox::up-button, QDoubleSpinBox::down-button {{ width: 0px; height: 0px; border: none; background: transparent; }}
 
 QComboBox {{
-    background: {CARD};
-    border: 1px solid {LINE};
-    border-radius: 11px;
-    padding: 7px 14px;
-    color: {TEXT};
-    font-size: 12px;
-    font-weight: 600;
-}}
-QComboBox:hover {{
-    border: 1px solid #34463c;
-    background: {CARD_ALT};
-}}
-QComboBox::drop-down {{
-    border: none;
-    width: 20px;
-}}
+    background: {CARD}; border: 1px solid {LINE}; border-radius: 14px; padding: 6px 14px;
+    color: {TEXT}; font-size: 12px; font-weight: 600; }}
+QComboBox:hover {{ background: #232322; border-color: #3a3a39; }}
+QComboBox::drop-down {{ border: none; width: 20px; }}
 QComboBox QAbstractItemView {{
-    background: {CARD};
-    color: {TEXT};
-    border: 1px solid {LINE};
-    selection-background-color: {GREEN};
-    selection-color: #ffffff;
-    padding: 4px;
-}}
+    background: {CARD}; color: {TEXT}; border: 1px solid {LINE};
+    selection-background-color: {GREEN}; selection-color: #ffffff; padding: 4px; }}
 
-QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget {{
-    background: {CARD};
-    border: none;
-}}
-QScrollBar:vertical {{
-    background: transparent;
-    width: 8px;
-    margin: 0px;
-}}
-QScrollBar::handle:vertical {{
-    background: #28362e;
-    border-radius: 4px;
-    min-height: 24px;
-}}
-QScrollBar::handle:vertical:hover {{
-    background: #384d41;
-}}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
-    height: 0px;
-}}
+QScrollArea, QScrollArea > QWidget, QScrollArea > QWidget > QWidget {{ background: {CARD}; border: none; }}
+QScrollBar:vertical {{ background: transparent; width: 8px; margin: 0px; }}
+QScrollBar::handle:vertical {{ background: #3a3a39; border-radius: 4px; min-height: 24px; }}
+QScrollBar::handle:vertical:hover {{ background: #4a4a48; }}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{ height: 0px; }}
 
-QDialog {{
-    background: {CARD};
-    color: {TEXT};
-}}
-QToolTip {{
-    background: #18221d;
-    color: {TEXT};
-    border: 1px solid {GREEN};
-    border-radius: 6px;
-    padding: 5px 8px;
-    font-size: 12px;
-}}
+QDialog {{ background: {CARD}; color: {TEXT}; }}
+QToolTip {{ background: #ffffff; color: #222222; border: none; padding: 4px 6px; }}
 """
-
 
 def set_prop(widget, name, value):
     widget.setProperty(name, value)

@@ -4,7 +4,9 @@ venv/
 __pycache__/
 *.pyc
 
-# Field data (big, changes every test). Remove these lines if you want them in git.
-captures/
-farm_captures/
-/__pycache__
+# Field data: the database and the capture images. Big, and they change every
+# test. Back up the data/ folder separately instead of committing it.
+data/
+
+# Generated
+*.pdf

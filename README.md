@@ -9,8 +9,8 @@ vision, the SQLite database, and the web app the operator uses in the field.
 
 Hardware: **Raspberry Pi Camera Module v2.1** (Sony IMX219, 15-pin CSI ribbon),
 **NEO-6M GPS**, **MPU-6050 IMU**, **two BTS7960 motor drivers**, **two MY1016Z2
-24 V DC motors**, a **24 V 12 Ah e-bike battery** with a 40 A inline fuse and a
-master switch / E-stop, and a **24 V → 5 V buck converter**.
+24 V DC motors**, **two 12 V 12 Ah e-bike batteries in series (24 V, 12 Ah)** with a 40 A
+inline fuse and a master switch / E-stop, and a **24 V → 5 V buck converter**.
 
 ---
 
@@ -18,7 +18,7 @@ master switch / E-stop, and a **24 V → 5 V buck converter**.
 
 ```mermaid
 flowchart TB
-    BAT["24V 12Ah E-Bike Battery"]
+    BAT["2 x 12V 12Ah E-Bike Batteries in Series (24V 12Ah)"]
     FUSE["40A DC Inline Blade Fuse"]
     SW["Master Power Switch / E-Stop"]
     BUCK["24V -> 5V 5A Buck Converter"]
@@ -63,7 +63,7 @@ flowchart TB
 
 ### A. Power and ground
 
-* **Traction:** Battery (+) → 40 A blade fuse → master switch / E-stop → both
+* **Traction:** the two 12 V batteries are wired in series (24 V). Battery (+) → 40 A blade fuse → master switch / E-stop → both
   BTS7960 `B+` in parallel, and a branch to the buck converter `In+`.
 * **Logic:** buck converter 5 V out → Raspberry Pi (USB-C, or header pins 2/4
   with GND on pin 6).
@@ -126,7 +126,7 @@ answering on it, Wi-Fi otherwise. A `stop` always goes out on **both**.
 
 ## 3. Flash the ESP32
 
-1. Open `esp32_firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino` in
+1. Open `firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino` in
    the Arduino IDE. This is the firmware the web app expects; the other
    sketches in that folder are diagnostics only.
 2. Board: **ESP32 Dev Module** (or DOIT ESP32 DEVKIT V1). Pick your port.
@@ -160,8 +160,7 @@ On Android, if the phone says "no internet", choose **Keep Connected** or turn
 mobile data off so local addresses route properly.
 
 Manual control without rebooting: `./run_web.sh`. Turn auto-start off with
-`sudo ./disable_autostart.sh`. Do **not** run `create_wifi_ap.sh`; that is the
-old setup where the Pi hosted the network itself.
+`sudo ./disable_autostart.sh`.
 
 ---
 
@@ -181,21 +180,23 @@ old setup where the Pi hosted the network itself.
 * **Plant height:** estimated from the topmost leaf pixel in each image column
   using a pinhole-camera model and four measured inputs (camera height,
   distance to the row, camera tilt, crop depth below the rover's ground). The
-  camera must sit **below** the plant tops. The app reports an average plus the
+  camera pole is **0.8 m**, and the camera must sit **below** the plant tops. The app reports an average plus the
   5th and 95th percentiles, and **refuses to report a height** when the view is
   wrong — see `vision.estimate_canopy_height`.
 * **Verdict:** Health Index = 70% colour score + 30% height score, Healthy at
-  80 or above. Weights are set per variety.
+  80 or above. Each score is 100 at the centre of the variety's healthy range
+  and falls linearly to 80 at its edges (floored at 0). Weights are set per
+  variety. When height could not be measured, the index is the colour score
+  alone.
 * **Also recorded, for analysis only:** median CIELAB L\*, a\*, b\* and the Dark
   Green Color Index. These do not decide the verdict.
-* **Storage:** records go to `ricetrack.db`; every capture is also saved as a
-  full-quality JPEG and a segmented copy under `captures/<date>/`. Records and
-  validation readings export as CSV from the web interface.
+* **Storage:** records go to `data/ricetrack.db`; every capture is also saved
+  as a full-quality JPEG and a segmented copy under `data/captures/<date>/`.
+  Records and validation readings export as CSV from the web interface.
 
 There is **no** species or "is this really a plant" check. Any green pixel that
 passes the thresholds is counted as canopy, so weeds and green objects in frame
-are counted too. The optional YOLOv8n scene alert flags people and objects for
-the operator's safety; it does not affect the crop classification.
+are counted too.
 
 ---
 
@@ -229,3 +230,31 @@ capture, evaluate and save → turn 90° back. After the last capture it turns
   and the phone page both resend a held command about twice a second.
 * The Pi stops a held manual command if the operator's page stops polling.
 * **Keep someone at the E-stop during every field test anyway.**
+
+---
+
+## 7. Project layout
+
+```
+web_app.py            FastAPI server and REST API
+index.html            the whole web interface (markup only)
+static/css/           page styles, one file per area
+static/js/            page behaviour, one file per area
+static/leaflet/       Leaflet 1.9.4, served locally so the map works offline
+
+common.py             STANDARDS defaults and the Leaf Color Chart band rules
+database.py           SQLite records, varieties, plots, validation readings
+vision.py             segmentation, leaf colour, plant height, LCC calibration
+esp32_hardware.py     serial bridge, motors, IMU, GPS, camera
+pdf_manuals.py        generates the PDF manual
+
+data/                 ricetrack.db, captures/<date>/, auto_drive_path.json
+docs/                 system documentation and the schematic
+firmware/             ESP32 sketches and the Pi camera server
+drivers/              CP2102 USB-UART driver for Windows
+archive/desktop_app/  the retired PySide6 application, kept for reference
+```
+
+The PySide6 desktop application was retired once the web app covered the same
+ground. It is kept under `archive/desktop_app/` because the paper refers to it;
+it is not maintained and should not be run against the current database.

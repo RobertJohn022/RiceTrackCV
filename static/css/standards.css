@@ -1,0 +1,88 @@
+/* ========================================
+   LAYOUT
+   ======================================== */
+.std-card { flex: 1; }
+.std-inner { width: 100%; max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+#tab-standards [hidden] { display: none !important; }
+.std-section { display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--line); padding-top: 14px; }
+#tab-standards { gap: 12px; }
+.std-title { font-size: 16px; font-weight: 700; margin: 0; }
+.std-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+
+/* ========================================
+   VARIETY BAR
+   ======================================== */
+.std-current { font-size: 12px; font-weight: 700; color: var(--good); }
+.variety-card { gap: 10px; margin-bottom: 12px; }
+.variety-row, .variety-name-editor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.variety-row select { flex: 1 1 220px; min-width: 0; }
+.variety-name-editor[hidden] { display: none; }
+.variety-name-editor input { flex: 1 1 220px; min-width: 0; }
+.variety-label { font-size: 12px; font-weight: 700; color: var(--muted); }
+.variety-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.variety-actions .grow { flex: 1; }
+
+/* ========================================
+   LEAF COLOR CHART
+   ======================================== */
+.lcc-table { display: flex; flex-direction: column; gap: 8px; }
+.lcc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px; align-items: center; gap: 12px; font-size: 14px; }
+.lcc-name b { font-weight: 700; margin-right: 4px; }
+.lcc-healthy { font-size: 13px; font-weight: 700; color: var(--good); }
+.lcc-check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-weight: 600; cursor: pointer; }
+.lcc-cal { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.lcc-cal[hidden], .std-note[hidden] { display: none; }
+.std-note { font-size: 12px; color: var(--muted); }
+
+/* ========================================
+   RANGE INPUTS
+   ======================================== */
+.std-num {
+  width: 64px; padding: 6px 4px; text-align: center; font-weight: 700;
+  background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+}
+.std-num::-webkit-inner-spin-button, .std-num::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.std-num { -moz-appearance: textfield; }
+.std-num-read { display: inline-block; color: var(--muted); border-style: dashed; }
+.std-range { display: flex; align-items: center; gap: 8px; }
+.std-to { color: var(--muted); font-weight: 600; }
+.std-unit { color: var(--muted); font-weight: 700; min-width: 22px; }
+.std-healthy { color: var(--good); font-weight: 700; }
+.std-window { font-weight: 700; }
+.std-window.bad { color: var(--red-text); }
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+.stepper button {
+  width: 28px;
+  height: 28px;
+  background: transparent;
+  color: var(--text);
+  border: none;
+  border-radius: 6px;
+  font-size: 15px;
+  cursor: pointer;
+}
+.stepper button:hover { background: var(--hover); }
+.stepper button:active { background: var(--green); color: #ffffff; }
+.stepper input {
+  width: 50px;
+  text-align: center;
+  background: transparent;
+  border: none;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 0;
+  min-block-size: 28px;
+}

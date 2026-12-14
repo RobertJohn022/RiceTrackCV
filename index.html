@@ -1,0 +1,724 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RiceTrack</title>
+  <link rel="stylesheet" href="/static/leaflet/leaflet.css" />
+  <link rel="stylesheet" href="/static/css/base.css" />
+  <link rel="stylesheet" href="/static/css/layout.css" />
+  <link rel="stylesheet" href="/static/css/control.css" />
+  <link rel="stylesheet" href="/static/css/map.css" />
+  <link rel="stylesheet" href="/static/css/records.css" />
+  <link rel="stylesheet" href="/static/css/validation.css" />
+  <link rel="stylesheet" href="/static/css/standards.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link visually-hidden">Skip to main content</a>
+
+  <div id="a11yAnnouncer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
+
+  <!-- ===== MOBILE HEADER ===== -->
+  <header class="mobile-header">
+    <button type="button" class="mobile-menu-btn" id="mobileMenuOpenBtn" aria-label="Open navigation menu" aria-expanded="false" onclick="openMobileDrawer()">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+    <div style="display:flex; align-items:center; gap:8px;">
+      <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+      <span style="font-weight:700; font-size:16px;">RiceTrack</span>
+      <span id="mobilePageTitle" style="font-size:12px; opacity:0.85; font-weight:600;">· Control</span>
+    </div>
+    <button type="button" class="mobile-menu-btn" aria-label="Open settings" onclick="openSettingsDialog()">
+      <svg aria-hidden="true" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+    </button>
+  </header>
+
+  <!-- ===== SIDEBAR ===== -->
+  <aside class="sidebar" aria-label="Sidebar">
+    <div class="brand">
+      <div class="brand-badge">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+      </div>
+      <div class="brand-title">RiceTrack</div>
+    </div>
+
+    <nav class="sidebar-nav" aria-label="Primary">
+      <button type="button" class="nav-btn active" data-tab="control" aria-current="page" onclick="switchTab('control')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+        Control
+      </button>
+      <button type="button" class="nav-btn" data-tab="map" onclick="switchTab('map')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>
+        Field map
+      </button>
+      <button type="button" class="nav-btn" data-tab="records" onclick="switchTab('records')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        Records
+      </button>
+      <button type="button" class="nav-btn" data-tab="validation" onclick="switchTab('validation')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Validation
+      </button>
+      <button type="button" class="nav-btn" data-tab="standards" onclick="switchTab('standards')">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>
+        Standards
+      </button>
+    </nav>
+
+    <div class="nav-spacer"></div>
+
+    <div class="sidebar-foot">
+      <button type="button" class="sidebar-icon-btn" aria-label="Settings" title="Settings" onclick="openSettingsDialog()">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      </button>
+    </div>
+  </aside>
+
+  <!-- ===== MOBILE NAV DRAWER ===== -->
+  <dialog id="mobileNavDrawer" class="mobile-drawer" aria-label="Navigation menu">
+    <div class="drawer-inner">
+      <div style="display:flex; align-items:center; justify-content:space-between; padding:4px 6px 14px;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2.2"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>
+          <span style="font-size:18px; font-weight:700;">RiceTrack</span>
+        </div>
+        <button type="button" class="mobile-menu-btn" aria-label="Close navigation menu" onclick="closeMobileDrawer()"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <nav class="sidebar-nav" aria-label="Mobile navigation">
+        <button type="button" class="nav-btn active" data-tab="control" onclick="switchTab('control'); closeMobileDrawer();">Control</button>
+        <button type="button" class="nav-btn" data-tab="map" onclick="switchTab('map'); closeMobileDrawer();">Field map</button>
+        <button type="button" class="nav-btn" data-tab="records" onclick="switchTab('records'); closeMobileDrawer();">Records</button>
+        <button type="button" class="nav-btn" data-tab="validation" onclick="switchTab('validation'); closeMobileDrawer();">Validation</button>
+        <button type="button" class="nav-btn" data-tab="standards" onclick="switchTab('standards'); closeMobileDrawer();">Standards</button>
+        <button type="button" class="nav-btn" onclick="closeMobileDrawer(); openSettingsDialog();">Settings</button>
+      </nav>
+
+    </div>
+  </dialog>
+
+  <!-- ===== SETTINGS DIALOG ===== -->
+  <dialog id="settingsDialog" class="app-dialog" aria-labelledby="settingsDialogTitle">
+    <div class="dialog-header">
+      <h2 id="settingsDialogTitle" class="card-title">Settings</h2>
+      <button type="button" class="btn small" aria-label="Close settings" onclick="closeSettingsDialog()">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="dialog-body">
+      <div class="setting-group">
+        <h3>Camera mounting</h3>
+        <div class="setting-row">
+          <label for="setPoleHeight">Camera height</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setPoleHeight" min="0.3" max="3" step="0.1" inputmode="decimal" onchange="saveRoverSetting('pole')" /> <span class="setting-unit">m</span></span>
+        </div>
+        <div class="setting-row">
+          <label for="setCamDistance">Distance to crops</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setCamDistance" min="0.2" max="5" step="0.1" inputmode="decimal" onchange="saveRoverSetting('camera_distance')" /> <span class="setting-unit">m</span></span>
+        </div>
+        <div class="setting-row">
+          <label for="setCamTilt">Camera tilt (0° = level, facing straight ahead)</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setCamTilt" min="0" max="60" step="1" inputmode="decimal" onchange="saveRoverSetting('camera_tilt')" /> <span class="setting-unit">°</span></span>
+        </div>
+        <div class="setting-row">
+          <label for="setCropOffset">Crops below rover ground</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setCropOffset" min="-100" max="200" step="1" inputmode="numeric" onchange="saveRoverSetting('crop_offset')" /> <span class="setting-unit">cm</span></span>
+        </div>
+        <div class="setting-row">
+          <span>Measurable height</span>
+          <span class="std-window" id="setHeightWindow">—</span>
+        </div>
+        <div class="setting-msg" id="roverCamMsg" role="alert"></div>
+      </div>
+
+      <div class="setting-group">
+        <h3>Driving</h3>
+        <div class="setting-row">
+          <label for="setTilt">Max tilt (stops driving)</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setTilt" min="1" max="45" step="1" inputmode="numeric" onchange="saveRoverSetting('tilt')" /> <span class="setting-unit">°</span></span>
+        </div>
+        <div class="setting-row">
+          <label for="setSecPerMeter">Speed factor</label>
+          <span class="setting-num"><input type="number" class="std-num" id="setSecPerMeter" min="0.5" max="30" step="0.5" inputmode="decimal" onchange="saveRoverSetting('sec_per_meter')" /> <span class="setting-unit">s/m</span></span>
+        </div>
+        <div class="setting-msg" id="roverDriveMsg" role="alert"></div>
+      </div>
+
+      <div class="setting-group">
+        <h3>Compass (MPU-6050)</h3>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" class="btn small" onclick="sendEsp32Quick('reset_yaw')">Zero heading</button>
+          <button type="button" class="btn small" onclick="sendEsp32Quick('flip_gyro')">Flip sign</button>
+          <button type="button" class="btn small" onclick="sendEsp32Turn('left', 90)">Turn 90&deg; left</button>
+          <button type="button" class="btn small" onclick="sendEsp32Turn('right', 90)">Turn 90&deg; right</button>
+        </div>
+      </div>
+
+      <div class="setting-group" id="shortcutSettings">
+        <h3>Keyboard controls</h3>
+        <div class="shortcut-list">
+          <div class="shortcut-row"><span class="shortcut-name">Drive forward</span><span class="shortcut-key">W</span></div>
+          <div class="shortcut-row"><span class="shortcut-name">Drive backward</span><span class="shortcut-key">S</span></div>
+          <div class="shortcut-row"><span class="shortcut-name">Turn left</span><span class="shortcut-key">A</span></div>
+          <div class="shortcut-row"><span class="shortcut-name">Turn right</span><span class="shortcut-key">D</span></div>
+          <div class="shortcut-row"><span class="shortcut-name">Stop</span><span class="shortcut-key">Space</span></div>
+          <div class="shortcut-row"><span class="shortcut-name">Capture / evaluate</span><span class="shortcut-key">Enter</span></div>
+        </div>
+        <a href="/api/manuals/download.pdf" class="btn">Download PDF manual</a>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ===== MAIN CONTENT ===== -->
+  <main class="main-area" id="main-content" tabindex="-1">
+    <h1 class="visually-hidden" id="pageTitle">Control</h1>
+
+    <!-- ===== STATUS STRIP ===== -->
+    <div class="top-alert-strip" id="topAlertStrip" role="status">
+      <div class="top-alert-left">
+        <svg class="icon" id="topAlertIcon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        <span id="topAlertText"></span>
+      </div>
+      <div class="top-alert-chips">
+        <span class="chip gray" id="motorLinkChip">ESP32: checking</span>
+        <span class="chip gray" id="gpsTopChip" style="display:none;">GPS: no fix</span>
+      </div>
+    </div>
+
+    <!-- ===== SURVEY BANNER ===== -->
+    <div class="status-banner" id="statusBanner" role="status">
+      <span id="statusBannerText"></span>
+    </div>
+
+    <!-- ===== CONTROL TAB ===== -->
+    <section class="tab-pane active" id="tab-control" aria-label="Rover control">
+      <div class="control-grid">
+        <!-- ===== CAMERA DISPLAY ===== -->
+        <div class="card">
+          <div class="cam-head">
+            <span class="chip gray" id="sourceChip">No camera</span>
+            <span class="chip gray" id="statusChip">No image</span>
+          </div>
+
+          <input type="file" id="photoInput" accept="image/*" style="display:none;" onchange="uploadPhotoFile(this)" />
+          <div class="camera-viewport" id="cameraViewport" onclick="onViewportClick()" title="Click to upload a photo">
+            <img id="liveStreamImg" alt="Live rover camera view" />
+            <img id="stillImg" alt="Captured or uploaded photo" />
+            <div class="camera-placeholder" id="cameraPlaceholder">No camera detected. Click to add image</div>
+          </div>
+
+          <!-- ===== CAMERA CONTROLS ===== -->
+          <div class="cam-controls" role="group" aria-label="Camera controls">
+            <button type="button" class="btn" id="liveViewToggleBtn" onclick="toggleLiveView()" title="Show the rover camera feed in this display">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="m16 10 6-3v10l-6-3z"/></svg>
+              <span id="liveViewLabel">Start live view</span>
+            </button>
+
+            <select id="camSelector" aria-label="Camera source" onchange="changeCamera(this.value)"
+              title="Which camera to open. On the rover the first entry is the Pi camera on the CSI ribbon. On a laptop there is no CSI camera, so it falls back to the first USB camera. The chip above the preview says which one actually opened.">
+              <option value="0">Rover camera (CSI)</option>
+              <option value="1">USB camera 1</option>
+              <option value="2">USB camera 2</option>
+            </select>
+
+            <button type="button" class="btn seg" id="liveOverlayBtn" aria-pressed="false"
+              title="Show the segmentation mask on the live view" onclick="toggleLiveOverlay()">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5 12 3l9 4.5-9 4.5z"/><path d="m3 12 9 4.5L21 12M3 16.5 12 21l9-4.5"/></svg>
+              <span>Segmentation</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="control-right">
+          <div class="card" style="gap:14px;">
+            <div class="mode-segmented" role="group" aria-label="Drive mode">
+              <button type="button" class="mode-seg-btn active" id="btnModeManual" aria-pressed="true" onclick="setControlPanelMode('manual')">Manual</button>
+              <button type="button" class="mode-seg-btn" id="btnModeAutomatic" aria-pressed="false" onclick="setControlPanelMode('automatic')">Automatic</button>
+            </div>
+
+            <!-- ===== MANUAL CONTROL ===== -->
+            <div id="manualModePanel" style="display:flex; flex-direction:column; gap:14px;">
+              <div class="dpad-wrap">
+                <div class="dpad-grid" role="group" aria-label="Drive pad">
+                  <div></div>
+                  <button type="button" class="pad-btn" id="pad-forward" aria-label="Forward" title="Forward"
+                    onmousedown="sendDrive('forward')" onmouseup="releaseDrive()" onmouseleave="releaseDrive()"
+                    ontouchstart="sendDrive('forward'); event.preventDefault();" ontouchend="releaseDrive(); event.preventDefault();" ontouchcancel="releaseDrive();">&uarr;</button>
+                  <div></div>
+                  <button type="button" class="pad-btn" id="pad-left" aria-label="Left" title="Left"
+                    onmousedown="sendDrive('left')" onmouseup="releaseDrive()" onmouseleave="releaseDrive()"
+                    ontouchstart="sendDrive('left'); event.preventDefault();" ontouchend="releaseDrive(); event.preventDefault();" ontouchcancel="releaseDrive();">&larr;</button>
+                  <button type="button" class="pad-btn" id="pad-stop" aria-label="Stop" title="Stop" onclick="sendDrive('stop')">&#9634;</button>
+                  <button type="button" class="pad-btn" id="pad-right" aria-label="Right" title="Right"
+                    onmousedown="sendDrive('right')" onmouseup="releaseDrive()" onmouseleave="releaseDrive()"
+                    ontouchstart="sendDrive('right'); event.preventDefault();" ontouchend="releaseDrive(); event.preventDefault();" ontouchcancel="releaseDrive();">&rarr;</button>
+                  <div></div>
+                  <button type="button" class="pad-btn" id="pad-backward" aria-label="Backward" title="Backward"
+                    onmousedown="sendDrive('backward')" onmouseup="releaseDrive()" onmouseleave="releaseDrive()"
+                    ontouchstart="sendDrive('backward'); event.preventDefault();" ontouchend="releaseDrive(); event.preventDefault();" ontouchcancel="releaseDrive();">&darr;</button>
+                  <div></div>
+                </div>
+              </div>
+
+              <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+                <button type="button" class="btn" id="uploadBtn" onclick="onUploadBtnClick()">
+                  <svg class="icon" id="uploadBtnIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>
+                  <span id="uploadBtnLabel">Upload photo</span>
+                </button>
+                <button type="button" class="btn primary" id="captureBtn" onclick="onCaptureBtnClick()">Capture</button>
+              </div>
+
+              <button type="button" class="btn wide" id="manualControlsBtn" onclick="openSettingsDialog()"
+                title="View the keyboard controls">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/></svg>
+                <span>Controls</span>
+              </button>
+            </div>
+
+            <!-- ===== AUTOMATIC SURVEY ===== -->
+            <div id="automaticModePanel" style="display:none; flex-direction:column; gap:12px;">
+              <div class="inset-box">
+                <div class="kv-row">
+                  <span style="font-weight:700;">Automatic survey</span>
+                  <span class="chip gray" id="surveyStatusChip">Standby</span>
+                </div>
+
+                <div class="survey-fields">
+                  <label for="surveyCaptures">Number of captures
+                    <input type="number" id="surveyCaptures" value="3" min="1" max="30" step="1"
+                      inputmode="numeric" oninput="refreshSurveyTotals()" />
+                  </label>
+                  <label for="surveyDistance">Distance between captures (m)
+                    <input type="number" id="surveyDistance" value="3" min="0.5" max="50" step="0.5"
+                      inputmode="decimal" oninput="refreshSurveyTotals()" />
+                  </label>
+                </div>
+
+                <div style="display:flex; flex-direction:column; gap:4px;">
+                  <span class="survey-field-label">Crop location</span>
+                  <div class="survey-side" role="group" aria-label="Crop location">
+                    <button type="button" class="btn seg active" id="surveySideLeft" aria-pressed="true"
+                      onclick="setSurveySide('left')">Left</button>
+                    <button type="button" class="btn seg" id="surveySideRight" aria-pressed="false"
+                      onclick="setSurveySide('right')">Right</button>
+                  </div>
+                </div>
+
+                <div class="survey-totals" id="surveyTotals">3 captures &times; 3 m = 9 m total</div>
+                <div class="survey-totals-sub" id="surveyTotalsSub">&mdash;</div>
+              </div>
+
+              <div class="inset-box" id="surveyLiveBox" style="display:none;">
+                <div class="kv-row">
+                  <span id="surveyPhaseText" style="font-weight:600; font-size:12px;">Starting&hellip;</span>
+                  <span id="surveyCaptureTag" style="font-size:11px; color:var(--muted);">0 saved</span>
+                </div>
+                <div class="progress-bar"><div class="progress-fill" id="surveyProgressFill"></div></div>
+                <div class="kv-row" style="font-size:11px;">
+                  <span id="surveyTimerText" style="color:var(--muted);">0s</span>
+                  <span id="surveyDistText" style="color:var(--muted);">0 m</span>
+                </div>
+              </div>
+
+              <div class="survey-error" id="surveyError" style="display:none;" role="alert"></div>
+
+              <button type="button" class="btn primary wide" id="surveyActionBtn" onclick="onSurveyActionClick()">Start survey</button>
+
+              <!-- ===== SURVEY STEPS ===== -->
+              <div class="survey-steps">
+                <div class="survey-step">
+                  <span class="survey-step-tag">Now</span>
+                  <span class="survey-step-text" id="surveyStepNow">Not started</span>
+                </div>
+                <div class="survey-step">
+                  <span class="survey-step-tag next">Next</span>
+                  <span class="survey-step-text" id="surveyStepNext">&mdash;</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- ===== CAPTURING ===== -->
+          <div class="card" style="gap:10px;">
+            <div class="kv-row">
+              <h2 class="card-title">Capturing</h2>
+              <span class="chip gray" id="captureIdChip">Not saved</span>
+            </div>
+
+            <div class="kv-row">
+              <span class="kv-label">Image</span>
+              <span class="kv-val" id="telCamera">No image</span>
+            </div>
+
+            <div class="tilt-panel">
+              <button type="button" class="tilt-toggle" id="tiltToggle" aria-expanded="false" aria-controls="tiltDetails" onclick="toggleTiltDetails()">
+                <span>Tilt</span>
+                <span class="grow"></span>
+                <span class="tilt-state" id="tiltState">No IMU detected</span>
+                <svg class="icon tilt-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="tilt-details" id="tiltDetails" hidden>
+                <div class="kv-row"><span class="kv-label">Roll</span><span class="kv-val" id="rollVal">&mdash;</span></div>
+                <div class="kv-row"><span class="kv-label">Pitch</span><span class="kv-val" id="pitchVal">&mdash;</span></div>
+                <div class="kv-row"><span class="kv-label">Compass</span><span class="kv-val" id="yawVal">&mdash;</span></div>
+              </div>
+            </div>
+
+            <div class="gps-panel">
+              <button type="button" class="gps-toggle" id="gpsToggle" aria-expanded="false" aria-controls="gpsDetails" onclick="toggleGpsDetails()">
+                <span>GPS</span>
+                <span class="grow"></span>
+                <span class="gps-state" id="gpsStateLabel">No GPS detected</span>
+                <svg class="icon tilt-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div class="gps-details" id="gpsDetails" hidden>
+                <div class="kv-row"><span class="kv-label">Latitude</span><span class="kv-val" id="gpsLatVal">&mdash;</span></div>
+                <div class="kv-row"><span class="kv-label">Longitude</span><span class="kv-val" id="gpsLonVal">&mdash;</span></div>
+                <div class="kv-row"><span class="kv-label">Satellites</span><span class="kv-val" id="gpsSatsVal">&mdash;</span></div>
+              </div>
+            </div>
+
+            <div class="kv-row">
+              <span class="kv-label">Standard</span>
+              <span class="kv-val" id="telStandard" title="Evaluate judges captures against this rice variety. Change it on the Standards tab.">&mdash;</span>
+            </div>
+
+            <div class="kv-row" style="align-items:flex-start;">
+              <span class="kv-label">Analysis</span>
+              <span class="kv-val" id="telSummary" style="font-weight:400; max-width:72%;"></span>
+            </div>
+
+            <div class="details-disclosure">
+              <button type="button" class="details-toggle-btn" id="btnHwDetails" aria-expanded="false" aria-controls="hwDetailsBox" onclick="toggleHwDetails()">
+                <span>Hardware diagnostics</span>
+                <svg class="icon tilt-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              </button>
+              <div id="hwDetailsBox" style="display:none; flex-direction:column; gap:4px; padding-top:6px;">
+                <div class="kv-row"><span class="kv-label">ESP32 link</span><span class="kv-val" id="telEsp32Link">Disconnected</span></div>
+                <div class="kv-row"><span class="kv-label">Left motor driver</span><span class="kv-val" id="telLeftMotor">--</span></div>
+                <div class="kv-row"><span class="kv-label">Right motor driver</span><span class="kv-val" id="telRightMotor">--</span></div>
+                <div class="kv-row"><span class="kv-label">Camera</span><span class="kv-val" id="telCameraDevice" style="font-weight:400;">--</span></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== FIELD MAP TAB ===== -->
+    <section class="tab-pane" id="tab-map">
+      <div class="map-toolbar">
+        <select id="mapSiteFilter" aria-label="Site" title="Which site to show"
+          onchange="changeMapSite(this.value)"></select>
+        <select id="mapDateFilter" aria-label="Inspection date" onchange="loadFieldMap()"></select>
+        <span class="map-count" id="mapSummary"></span>
+        <div style="flex:1;"></div>
+        <button type="button" class="btn" id="mapEditSiteBtn" onclick="openSiteForm(mapState.siteId)">
+          <span>Edit site</span>
+        </button>
+        <button type="button" class="btn" onclick="openSiteForm(null)">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Add site</span>
+        </button>
+        <button type="button" class="btn" id="mapAddPlotBtn" onclick="openPlotForm(null)">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span>Add plot</span>
+        </button>
+      </div>
+
+      <div class="map-body">
+        <div id="fieldMap" class="map-box" role="application" aria-label="Field map"></div>
+
+        <aside class="card map-panel" id="mapPanel" hidden>
+          <!-- ===== PLOT DETAILS ===== -->
+          <div id="plotDetails" hidden>
+            <div class="map-panel-head">
+              <h2 class="std-title" id="pdName">Plot</h2>
+              <button type="button" class="btn small" aria-label="Close" onclick="closeMapPanel()">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
+            <div class="kv-row"><span class="kv-label">Variety</span><span class="kv-val" id="pdVariety">—</span></div>
+            <div class="kv-row"><span class="kv-label">Captured</span><span class="kv-val" id="pdTime">—</span></div>
+            <div class="kv-row"><span class="kv-label">Leaf color</span><span class="kv-val" id="pdColor">—</span></div>
+            <div class="kv-row"><span class="kv-label">Height</span><span class="kv-val" id="pdHeight">—</span></div>
+            <div class="kv-row"><span class="kv-label">Status</span><span class="kv-val" id="pdStatus">—</span></div>
+            <h3 class="map-sub" id="pdCapturesTitle">Captures</h3>
+            <div class="map-captures" id="pdCaptures"></div>
+            <div class="map-panel-actions">
+              <button type="button" class="btn small" onclick="openPlotForm(mapState.selectedId)">Edit plot</button>
+              <button type="button" class="btn small" onclick="deleteSelectedPlot()">Delete plot</button>
+            </div>
+          </div>
+
+          <!-- ===== SITE FORM ===== -->
+          <div id="siteForm" hidden>
+            <div class="map-panel-head">
+              <h2 class="std-title" id="sfTitle">Add site</h2>
+            </div>
+            <label class="variety-label" for="sfName">Site name</label>
+            <input type="text" id="sfName" maxlength="40" autocomplete="off" placeholder="e.g. Barangay San Isidro" />
+            <label class="variety-label" for="sfPath">Rover path: start and end (lat, lon)</label>
+            <textarea id="sfPath" rows="3" placeholder="15.671480, 120.894465&#10;15.671213, 120.896185"></textarea>
+            <p class="map-hint">Two coordinates, one per line: where the rover starts and where it ends. Leave empty until you have measured the
+              line with the rover's GPS. Add the plots after saving the site.</p>
+            <div class="survey-error" id="sfError" style="display:none;" role="alert"></div>
+            <div class="map-panel-actions">
+              <button type="button" class="btn small" id="sfDelete" onclick="deleteCurrentSite()">Delete site</button>
+              <span class="grow"></span>
+              <button type="button" class="btn small" onclick="closeMapPanel()">Cancel</button>
+              <button type="button" class="btn primary small" onclick="saveSiteForm()">Save</button>
+            </div>
+          </div>
+
+          <!-- ===== PLOT FORM ===== -->
+          <div id="plotForm" hidden>
+            <div class="map-panel-head">
+              <h2 class="std-title" id="pfTitle">Add plot</h2>
+            </div>
+            <label class="variety-label" for="pfName">Name</label>
+            <input type="text" id="pfName" maxlength="30" autocomplete="off" placeholder="e.g. Plot 2" />
+            <label class="variety-label" for="pfVariety">Rice variety</label>
+            <select id="pfVariety"></select>
+            <label class="variety-label" for="pfCorners">Corners (lat, lon), or click the map</label>
+            <textarea id="pfCorners" rows="5" placeholder="15.671253, 120.894869" oninput="drawDraftPlot()"></textarea>
+            <div class="survey-error" id="pfError" style="display:none;" role="alert"></div>
+            <div class="map-panel-actions">
+              <button type="button" class="btn small" onclick="undoCorner()">Undo corner</button>
+              <span class="grow"></span>
+              <button type="button" class="btn small" onclick="closeMapPanel()">Cancel</button>
+              <button type="button" class="btn primary small" onclick="savePlotForm()">Save</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <div class="map-legend">
+        <span><i class="legend-dot" style="background:#3fb950;"></i>Healthy</span>
+        <span><i class="legend-dot" style="background:#f85149;"></i>Needs inspection</span>
+        <span><i class="legend-dot" style="background:#8b949e;"></i>No data</span>
+        <span><i class="legend-line"></i>Rover path</span>
+        <span><i class="legend-dot legend-pin"></i>Capture (where the rover was)</span>
+      </div>
+    </section>
+
+    <!-- ===== RECORDS TAB ===== -->
+    <section class="tab-pane" id="tab-records">
+      <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+        <select id="recMonthFilter" onchange="loadRecords()"><option value="All">All months</option></select>
+        <select id="recPlotFilter" onchange="loadRecords()"><option value="All">All plots</option></select>
+        <select id="recVariantFilter" onchange="loadRecords()"><option value="All">All varieties</option></select>
+        <select id="recStatusFilter" onchange="loadRecords()"><option value="All">All statuses</option></select>
+        <div style="flex:1;"></div>
+        <a href="/api/records/export.csv" class="btn">Export CSV</a>
+      </div>
+
+      <div class="card" style="flex:1;">
+        <div class="rec-header">
+          <div>ID</div>
+          <div>Captured</div>
+          <div>Plot</div>
+          <div>Avg height</div>
+          <div>Median hue</div>
+          <div>Status</div>
+        </div>
+        <div class="records-list" id="recordsList"></div>
+        <div style="font-size:12px; color:var(--muted); padding-top:4px;">
+          Preliminary assessment for decision support. Confirm with an agricultural specialist.
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== VALIDATION TAB ===== -->
+    <section class="tab-pane" id="tab-validation">
+      <div style="display:flex; align-items:center; justify-content:space-between;">
+        <span class="chip gray" id="valSummaryChip">0 paired samples</span>
+        <a href="/api/validation/export.csv" class="btn">Export CSV</a>
+      </div>
+
+      <div class="metrics-grid">
+        <div class="metric-card">
+          <div class="metric-label">Height MAE</div>
+          <div class="metric-value" id="valHeightMae">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Height RMSE</div>
+          <div class="metric-value" id="valHeightRmse">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">LCC panel MAE</div>
+          <div class="metric-value" id="valPanelMae">—</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-label">Panel agreement</div>
+          <div class="metric-value" id="valPanelAgree">—</div>
+        </div>
+      </div>
+
+      <div class="card" style="flex:1;">
+        <div class="kv-row">
+          <h2 class="card-title">Paired field measurements</h2>
+          <button type="button" class="btn primary" onclick="openValidationModal()">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Add reading</span>
+          </button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="val-table">
+            <thead>
+              <tr>
+                <th>Capture</th>
+                <th>CV height</th>
+                <th>Ref height</th>
+                <th>Height err</th>
+                <th>CV panel</th>
+                <th>Ref panel</th>
+                <th>Panel err</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="valTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== STANDARDS TAB ===== -->
+    <section class="tab-pane" id="tab-standards">
+      <div class="card std-card">
+        <div class="std-inner">
+        <div class="variety-row">
+          <select id="stdVariety" aria-label="Rice variety" onchange="onVarietySelected(this.value)"></select>
+          <button type="button" class="btn small" id="varietyAddBtn" onclick="beginVarietyName('add')" title="Add a rice variety">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            <span>Add</span>
+          </button>
+          <button type="button" class="btn small" id="varietyRenameBtn" onclick="beginVarietyName('rename')">Rename</button>
+          <button type="button" class="btn small" id="varietyDeleteBtn" onclick="deleteSelectedVariety()">Delete</button>
+        </div>
+
+        <div class="variety-name-editor" id="varietyNameEditor" hidden>
+          <label for="varietyNameInput" id="varietyNameLabel" class="variety-label">New variety name</label>
+          <input type="text" id="varietyNameInput" maxlength="60" autocomplete="off"
+            onkeydown="onVarietyNameKey(event)" />
+          <button type="button" class="btn primary small" id="varietyNameOk" onclick="confirmVarietyName()">Create</button>
+          <button type="button" class="btn small" onclick="cancelVarietyName()">Cancel</button>
+        </div>
+
+        <div class="variety-actions">
+          <span class="std-current" id="varietyCurrentTag" hidden>Current standard</span>
+          <button type="button" class="btn small" id="varietyCurrentBtn" onclick="setSelectedAsCurrent()">Set as current</button>
+          <span class="grow"></span>
+          <button type="button" class="btn small" id="varietyDiscardBtn" onclick="discardStandardsChanges()" hidden>Discard</button>
+          <button type="button" class="btn primary small" id="saveStdBtn" onclick="saveStandardsTab()">Save</button>
+        </div>
+
+        <div class="survey-error" id="stdError" style="display:none;" role="alert"></div>
+
+        <div class="std-section">
+          <div class="std-head">
+            <h2 class="std-title">Leaf color (hue)</h2>
+            <button type="button" class="btn small" id="lccCalBtn" onclick="beginLccCalibration()" title="Set the panel hues from a photo of the Leaf Color Chart">Calibrate</button>
+          </div>
+          <div class="lcc-cal" id="lccCalRow" hidden>
+            <button type="button" class="btn small" onclick="runLccCalibration(null)">Use camera</button>
+            <button type="button" class="btn small" onclick="document.getElementById('lccCalFile').click()">Choose photo</button>
+            <input type="file" id="lccCalFile" accept="image/*" hidden onchange="runLccCalibration(this.files[0]); this.value = '';" />
+            <button type="button" class="btn small" onclick="endLccCalibration()">Cancel</button>
+          </div>
+          <div class="std-note" id="lccCalNote" hidden role="status"></div>
+          <div class="lcc-table">
+            <div class="lcc-row">
+              <span class="lcc-name"><b>Panel 2</b> Yellowish</span>
+              <span class="std-range"><input type="number" class="std-num" id="stdP2Lo" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 2 lowest hue" /><span class="std-to">–</span><input type="number" class="std-num" id="stdP2Hi" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 2 highest hue" /></span>
+              <span class="lcc-healthy"></span>
+            </div>
+            <div class="lcc-row">
+              <span class="lcc-name"><b>Panel 3</b> Yellow green</span>
+              <span class="std-range"><input type="number" class="std-num" id="stdP3Lo" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 3 lowest hue" /><span class="std-to">–</span><input type="number" class="std-num" id="stdP3Hi" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 3 highest hue" /></span>
+              <span class="lcc-healthy"></span>
+            </div>
+            <div class="lcc-row">
+              <span class="lcc-name std-healthy"><b>Panel 4</b> Healthy green</span>
+              <span class="std-range"><input type="number" class="std-num" id="stdP4Lo" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 4 lowest hue" /><span class="std-to">–</span><input type="number" class="std-num" id="stdP4Hi" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 4 highest hue" /></span>
+              <span class="lcc-healthy">Healthy</span>
+            </div>
+            <div class="lcc-row">
+              <span class="lcc-name" id="stdP5Label"><b>Panel 5</b> Dark green</span>
+              <span class="std-range"><input type="number" class="std-num" id="stdP5Lo" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 5 lowest hue" /><span class="std-to">–</span><input type="number" class="std-num" id="stdP5Hi" min="0" max="179" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Panel 5 highest hue" /></span>
+              <span class="lcc-healthy"><label class="lcc-check"><input type="checkbox" id="stdP5Healthy" checked onchange="updateStandardsPreview()" /> Healthy</label></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="std-section">
+          <h2 class="std-title">Plant height</h2>
+          <div class="lcc-row">
+            <span class="lcc-name">Healthy range</span>
+            <span class="std-range"><input type="number" class="std-num" id="stdHeightLo" min="10" max="250" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Lowest healthy height in cm" /><span class="std-to">–</span><input type="number" class="std-num" id="stdHeightHi" min="10" max="250" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Highest healthy height in cm" /></span>
+            <span class="lcc-healthy std-unit">cm</span>
+          </div>
+        </div>
+
+        <div class="std-section">
+          <h2 class="std-title">Health Index weight</h2>
+          <div class="lcc-row">
+            <label class="lcc-name" for="stdColorWeight">Leaf color</label>
+            <span class="std-range"><input type="number" class="std-num" id="stdColorWeight" min="21" max="79" step="1" inputmode="numeric" oninput="updateStandardsPreview()" aria-label="Leaf color weight in percent" /></span>
+            <span class="lcc-healthy std-unit">%</span>
+          </div>
+          <div class="lcc-row">
+            <span class="lcc-name">Plant height</span>
+            <span class="std-range"><span class="std-num std-num-read" id="stdHeightWeight">30</span></span>
+            <span class="lcc-healthy std-unit">%</span>
+          </div>
+        </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===== VALIDATION MODAL ===== -->
+  <div class="modal-backdrop" id="valModal">
+    <div class="modal-card">
+      <h2 class="card-title" id="valModalTitle">Add manual reading</h2>
+      <div class="kv-row">
+        <span class="kv-label">Record</span>
+        <select id="modalRecordSelect" style="width:68%;"></select>
+      </div>
+      <div class="kv-row">
+        <span class="kv-label">Reference height (cm)</span>
+        <input type="number" id="modalManualHeight" step="0.5" min="1" max="300" value="99.5" style="width:140px;" />
+      </div>
+      <div class="kv-row">
+        <span class="kv-label">Reference LCC panel</span>
+        <select id="modalManualPanel" style="width:68%;"></select>
+      </div>
+      <div class="kv-row" style="align-items:flex-start;">
+        <span class="kv-label">&nbsp;</span>
+        <span style="font-size:11px; color:var(--muted); max-width:68%;">Hold the Leaf Color Chart beside the leaf and pick the closest panel.</span>
+      </div>
+      <div class="kv-row">
+        <span class="kv-label">Notes</span>
+        <input type="text" id="modalNotes" placeholder="Optional observer or calibration note" style="width:68%;" />
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:6px;">
+        <button class="btn" onclick="closeValidationModal()">Cancel</button>
+        <button class="btn primary" id="valModalSave" onclick="submitValidationReading()">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/leaflet/leaflet.js"></script>
+  <script src="/static/js/app.js"></script>
+  <script src="/static/js/telemetry.js"></script>
+  <script src="/static/js/camera.js"></script>
+  <script src="/static/js/drive.js"></script>
+  <script src="/static/js/survey.js"></script>
+  <script src="/static/js/fieldmap.js"></script>
+  <script src="/static/js/records.js"></script>
+  <script src="/static/js/validation.js"></script>
+  <script src="/static/js/standards.js"></script>
+  <script src="/static/js/settings.js"></script>
+</body>
+</html>

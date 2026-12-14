@@ -1,0 +1,48 @@
+/* ========================================
+   METRIC CARDS
+   ======================================== */
+.metrics-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.metric-card { background: var(--card); border-radius: 14px; padding: 14px 16px; }
+.metric-label { font-size: 11px; font-weight: 600; color: var(--muted); }
+.metric-value { font-size: 22px; font-weight: 700; margin-top: 4px; }
+
+/* ========================================
+   TABLE
+   ======================================== */
+.val-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.val-actions { white-space: nowrap; text-align: right; }
+.val-actions .btn + .btn { margin-left: 4px; }
+.val-table th {
+  text-align: left;
+  padding: 9px 12px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.val-table td { padding: 9px 12px; border-bottom: 1px solid var(--line); }
+
+/* ========================================
+   MODAL
+   ======================================== */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+.modal-backdrop.show { display: flex; }
+.modal-card {
+  width: 520px;
+  max-width: 94vw;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}

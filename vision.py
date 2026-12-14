@@ -3,34 +3,36 @@ vision.py
 ----------
 Computer-vision module for RiceTrack.
 
-Color-analysis policy (restored from the November build):
+What this module does, and what it does not do:
     - Vegetation segmentation: Excess Green (ExG = 2G - R - B) thresholded
       with Otsu, then limited to pixels with HSV Saturation >= 40 and
       HSV Value between 12 and 250. A 5x5 open/close removes speckle.
     - Median HSV Hue is the primary leaf-color statistic because it is less
       sensitive than the mean to glare, shadow and other atypical pixels.
-    - Median CIELAB L*, a*, b* are computed as supporting descriptors. They
-      are stored for later validation/calibration but do not decide the
-      classification.
+      The median hue alone decides the Leaf Color Chart panel.
+    - Median CIELAB L*, a*, b* and the Dark Green Color Index are recorded as
+      supporting descriptors only. Nothing here compares colors by CIELAB
+      distance (delta E) and nothing here decides the panel from them.
+    - There is no species or "is this really a plant" check. Any green pixel
+      that passes the thresholds above is counted as canopy, so weeds and
+      green objects in frame are counted too. The 3% coverage floor only
+      rejects frames with almost no green in them.
 
 The Hue standards in common.py (STANDARDS["hue"]) are the single source of
 truth for the healthy band. They are read at call time so a change made on
 the Standards tab applies to the next evaluation without a restart.
 
-The YOLO scene alert (humans / objects / plants) is kept from the newer
-branch; it does not affect the health classification.
 """
 
-from dataclasses import dataclass, field
-import os
-import threading
+from dataclasses import dataclass
+import math
 from typing import TypedDict
 
 import cv2
 import numpy as np
 from PySide6.QtGui import QImage, QPixmap
 
-from common import STANDARDS
+from common import classify_hue_bands, lcc_bands
 
 # Segmentation thresholds informed by the preliminary LCC image test.
 MIN_HSV_VALUE = 12
@@ -38,28 +40,6 @@ MIN_HSV_SATURATION = 40
 MAX_HSV_VALUE = 250
 
 MIN_VEGETATION_COVERAGE_PCT = 3.0
-
-_HEALTHY_LO, _HEALTHY_HI = STANDARDS["hue"]
-IDEAL_HUE = (_HEALTHY_LO + _HEALTHY_HI) / 2
-
-
-def lcc_table() -> list[tuple[float, float, str, str, str]]:
-    """Hue bands (OpenCV 0-179) for LCC panels 2-5, built from the current standard.
-
-    Each band is lo <= hue < hi, so a median such as 41.5 is never left
-    between two panels, and the healthy band always wins over Panel 3.
-    """
-    lo, hi = STANDARDS["hue"]
-    return [
-        (30, 42, "Panel 2 - Yellowish", "yellowish", "Needs Inspection"),
-        (42, lo, "Panel 3 - Light Green", "light green", "Needs Inspection"),
-        (lo, hi + 1, "Panel 4 - Healthy Green", "healthy green", "Healthy"),
-        (hi + 1, 86, "Panel 5 - Dark Green", "dark green", "Needs Inspection"),
-    ]
-
-
-# Kept for code that reads the table directly (values reflect startup standards).
-LCC_TABLE = lcc_table()
 
 
 class LCCReference(TypedDict):
@@ -79,7 +59,7 @@ IRRI_LCC_REFERENCES: list[LCCReference] = [
     {"panel_num": 2, "panel": "Panel 2 - Yellowish", "tone": "yellowish",
      "status": "Needs Inspection", "hsv": (35.0, 202.0, 122.0),
      "lab": (123.0, 108.0, 175.0), "bgr": (25, 122, 105)},
-    {"panel_num": 3, "panel": "Panel 3 - Light Green", "tone": "light green",
+    {"panel_num": 3, "panel": "Panel 3 - Yellow Green", "tone": "yellow green",
      "status": "Needs Inspection", "hsv": (38.0, 175.0, 93.0),
      "lab": (94.0, 111.0, 161.0), "bgr": (29, 93, 76)},
     {"panel_num": 4, "panel": "Panel 4 - Healthy Green", "tone": "healthy green",
@@ -97,6 +77,8 @@ class NoVegetationDetected(Exception):
 
 @dataclass
 class HealthResult:
+    """One evaluated photo. `panel`, `tone` and `status` come from the median
+    hue alone; the Lab values and the DGCI are recorded for analysis only."""
     coverage_pct: float
     mean_hue: float
     median_hue: float
@@ -107,13 +89,24 @@ class HealthResult:
     tone: str
     status: str
     mask: np.ndarray
-    # Fields the web app and desktop tab still read. The 4-panel chart
-    # auto-detection was removed, so these keep their defaults.
-    matched_panel_num: int = 0
-    delta_e: float = 0.0
-    is_lcc_chart: bool = False
-    detected_panels: list = field(default_factory=list)
-    is_plant_verified: bool = True
+    # Median Dark Green Color Index of the leaf pixels (0-1, higher = darker
+    # green). Logged for validation; classification still uses hue.
+    dgci: float = 0.0
+
+
+def dgci_values(hsv_pixels: np.ndarray) -> np.ndarray:
+    """Dark Green Color Index per pixel (Karcher & Richardson, 2003).
+
+    DGCI = [(H - 60)/60 + (1 - S) + (1 - B)] / 3, with H in degrees and S, B
+    in 0-1. OpenCV stores H as 0-179 (degrees / 2) and S, V as 0-255.
+    Darker, less saturated green gives a higher value; it steps evenly across
+    the Leaf Color Chart panels where hue alone does not.
+    """
+    px = hsv_pixels.reshape(-1, 3).astype(np.float32)
+    h_deg = px[:, 0] * 2.0
+    s = px[:, 1] / 255.0
+    b = px[:, 2] / 255.0
+    return ((h_deg - 60.0) / 60.0 + (1.0 - s) + (1.0 - b)) / 3.0
 
 
 def segment_vegetation(img_bgr: np.ndarray) -> np.ndarray:
@@ -137,22 +130,8 @@ def segment_vegetation(img_bgr: np.ndarray) -> np.ndarray:
 
 
 def classify_hue(hue: float) -> tuple[str, str, str]:
-    """Map the median Hue to the LCC bands."""
-    for lo, hi, panel, tone, status in lcc_table():
-        if lo <= hue < hi:
-            return panel, tone, status
-    return "Out of range", "out of range", "Needs Inspection"
-
-
-def _panel_number(panel: str) -> int:
-    parts = panel.split()
-    return int(parts[1]) if len(parts) > 1 and parts[0] == "Panel" and parts[1].isdigit() else 0
-
-
-def classify_lcc(hue: float, *_lab) -> tuple[str, str, str, int, float]:
-    """Compatibility wrapper: (panel, tone, status, panel_num, delta_e=0)."""
-    panel, tone, status = classify_hue(hue)
-    return panel, tone, status, _panel_number(panel), 0.0
+    """Map the median Hue to the current variety's LCC panels (healthy first)."""
+    return classify_hue_bands(hue, lcc_bands())
 
 
 def evaluate(img_bgr: np.ndarray) -> HealthResult:
@@ -172,6 +151,7 @@ def evaluate(img_bgr: np.ndarray) -> HealthResult:
 
     hues = hsv[:, :, 0][vegetation].astype(np.float32)
     lab_pixels = lab[vegetation].astype(np.float32)
+    dgci = float(np.median(dgci_values(hsv[vegetation])))
 
     mean_hue = float(np.mean(hues))
     median_hue = float(np.median(hues))
@@ -190,177 +170,230 @@ def evaluate(img_bgr: np.ndarray) -> HealthResult:
         tone=tone,
         status=status,
         mask=mask,
-        matched_panel_num=_panel_number(panel),
+        dgci=dgci,
     )
 
 
-def overlay_mask(img_bgr: np.ndarray, mask: np.ndarray, alpha: float = 0.45,
-                 result: HealthResult | None = None) -> np.ndarray:
-    """Blend a red highlight over segmented pixels for visual QA.
-
-    `result` is accepted for compatibility with callers and is not used.
-    """
+def overlay_mask(img_bgr: np.ndarray, mask: np.ndarray, alpha: float = 0.45) -> np.ndarray:
+    """Blend a red highlight over the segmented pixels, so the saved copy shows
+    which pixels the leaf-colour and height figures were measured from."""
     overlay = img_bgr.copy()
     overlay[mask > 0] = (0, 0, 255)
     return cv2.addWeighted(img_bgr, 1 - alpha, overlay, alpha, 0)
 
 
 # ---------------------------------------------------------------------------
-# Scene alert: humans / objects / plants (YOLOv8n). Independent of health.
+# Plant height from a side view of the crop row
 # ---------------------------------------------------------------------------
-YOLO_MODEL_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "yolov8n.pt")
-YOLO_CONF = 0.40
-YOLO_IMGSZ = 320
-PERSON_CLASS_ID = 0
-PLANT_CLASS_NAMES = {"potted plant", "broccoli"}
-
-_yolo_model = None
-_yolo_failed = False
-_yolo_lock = threading.Lock()
-
-
-@dataclass
-class SceneDetection:
-    label: str
-    category: str  # "human" | "object" | "plant"
-    confidence: float
-    bbox: tuple[int, int, int, int]  # x1, y1, x2, y2
+# Vertical field of view of the fitted camera, used to turn image rows into
+# angles. Raspberry Pi Camera Module V2.1 (Sony IMX219): 62.2 x 48.8 degrees.
+# Camera Module 3 standard lens: 66 x 41 degrees. Both assume the full sensor
+# is used; esp32_hardware.ESP32Camera picks a full-view sensor mode and
+# reports the real value for its model, which live captures use instead.
+CAMERA_VFOV_DEG = 48.8
+CAMERA_VFOV_BY_SENSOR = {"imx219": 48.8, "imx708": 41.0}
+# Downward tilt of the camera on its mount; 0 means the optical axis is level.
+CAMERA_TILT_DEG = 0.0
+HEIGHT_MIN_COLUMNS_PCT = 20.0          # share of image columns that must show canopy
+HEIGHT_TOP_CUT_PCT = 20.0              # canopy at the top edge in more columns = top out of frame
+HEIGHT_LOW_PCT, HEIGHT_HIGH_PCT = 5.0, 95.0   # "min" and "max" ignore stray leaves
 
 
 @dataclass
-class SceneAlert:
-    humans: list[SceneDetection] = field(default_factory=list)
-    objects: list[SceneDetection] = field(default_factory=list)
-    plants: list[SceneDetection] = field(default_factory=list)
-    plant_coverage_pct: float = 0.0
-    detector_ready: bool = True
+class HeightResult:
+    avg_cm: float | None
+    min_cm: float | None
+    max_cm: float | None
+    window_cm: tuple[float, float]   # lowest and highest height in view at the crop distance
+    cm_per_px: float                 # vertical scale at the image centre
+    columns: int                     # image columns that contributed
+    reason: str = ""                 # why nothing was measured, when nothing was
 
     @property
-    def has_human(self) -> bool:
-        return bool(self.humans)
-
-    @property
-    def has_objects(self) -> bool:
-        return bool(self.objects)
-
-    @property
-    def has_plants(self) -> bool:
-        return bool(self.plants) or self.plant_coverage_pct >= MIN_VEGETATION_COVERAGE_PCT
-
-    @property
-    def level(self) -> str:
-        """red = human, orange = objects, green = plants only, gray = nothing."""
-        if self.has_human:
-            return "red"
-        if self.has_objects:
-            return "orange"
-        if self.has_plants:
-            return "green"
-        return "gray"
-
-    @property
-    def message(self) -> str:
-        parts: list[str] = []
-        if self.has_human:
-            parts.append(f"Person in view ({len(self.humans)})")
-        if self.has_objects:
-            names: dict[str, int] = {}
-            for o in self.objects:
-                names[o.label] = names.get(o.label, 0) + 1
-            parts.append("Object: " + ", ".join(f"{n} x {k}" if n > 1 else k for k, n in names.items()))
-        if self.has_plants:
-            parts.append(f"Plants: {self.plant_coverage_pct:.0f}% of frame")
-        if not parts:
-            return "Nothing detected"
-        if not self.detector_ready:
-            parts.append("(object detector offline)")
-        return " | ".join(parts)
+    def measured(self) -> bool:
+        return self.avg_cm is not None
 
 
-def _get_yolo():
-    """Lazy-load YOLOv8n once; returns None if ultralytics/model is unavailable."""
-    global _yolo_model, _yolo_failed
-    if _yolo_model is not None or _yolo_failed:
-        return _yolo_model
-    try:
-        from ultralytics import YOLO  # heavy import, deferred
-        _yolo_model = YOLO(YOLO_MODEL_PATH if os.path.exists(YOLO_MODEL_PATH) else "yolov8n.pt")
-    except Exception:
-        _yolo_failed = True
-        _yolo_model = None
-    return _yolo_model
+def _focal_px(image_height: int, vfov_deg: float) -> float:
+    return (image_height / 2.0) / math.tan(math.radians(vfov_deg) / 2.0)
 
 
-def detect_scene(img_bgr: np.ndarray, plant_mask: np.ndarray | None = None) -> SceneAlert:
-    """Sort what is in front of the camera into humans, objects, and plants."""
-    alert = SceneAlert()
+def row_height_cm(rows, image_height: int, camera_height_m: float, distance_m: float,
+                  vfov_deg: float = CAMERA_VFOV_DEG, tilt_deg: float = CAMERA_TILT_DEG) -> np.ndarray:
+    """Height above the ground, in cm, of the point at `distance_m` seen through image rows.
 
-    if plant_mask is None:
-        try:
-            plant_mask = segment_vegetation(img_bgr)
-        except Exception:
-            plant_mask = None
-    if plant_mask is not None and plant_mask.size:
-        alert.plant_coverage_pct = float(np.count_nonzero(plant_mask)) / plant_mask.size * 100.0
-
-    model = _get_yolo()
-    if model is None:
-        alert.detector_ready = False
-        return alert
-
-    try:
-        with _yolo_lock:
-            res = model.predict(img_bgr, imgsz=YOLO_IMGSZ, conf=YOLO_CONF, verbose=False)[0]
-    except Exception:
-        alert.detector_ready = False
-        return alert
-
-    names = res.names
-    boxes = res.boxes
-    if boxes is not None:
-        for box in boxes:
-            cls_id = int(box.cls[0])
-            conf = float(box.conf[0])
-            x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
-            label = str(names.get(cls_id, cls_id))
-            if cls_id == PERSON_CLASS_ID:
-                alert.humans.append(SceneDetection(label, "human", conf, (x1, y1, x2, y2)))
-            elif label in PLANT_CLASS_NAMES:
-                alert.plants.append(SceneDetection(label, "plant", conf, (x1, y1, x2, y2)))
-            else:
-                alert.objects.append(SceneDetection(label, "object", conf, (x1, y1, x2, y2)))
-    return alert
+    Pinhole model: a row v is at angle tilt + atan((v - cy) / f) below the
+    horizontal, so the point it shows at horizontal distance D is at
+    height = camera_height - D * tan(angle). With a level camera this is the
+    "ground baseline plus fixed cm-per-pixel ratio" method, with the ratio D / f.
+    """
+    f = _focal_px(image_height, vfov_deg)
+    cy = image_height / 2.0
+    angle = math.radians(tilt_deg) + np.arctan((np.asarray(rows, dtype=np.float64) + 0.5 - cy) / f)
+    return (camera_height_m - distance_m * np.tan(angle)) * 100.0
 
 
-_ALERT_COLORS_BGR = {
-    "human": (60, 60, 255),
-    "object": (40, 180, 255),
-    "plant": (80, 220, 90),
-}
+def _median_smooth(values: np.ndarray, k: int) -> np.ndarray:
+    if k <= 1 or values.size < k:
+        return values
+    padded = np.pad(values, k // 2, mode="edge")
+    return np.median(np.lib.stride_tricks.sliding_window_view(padded, k), axis=1)
 
 
-def draw_scene_alert(img_bgr: np.ndarray, alert: SceneAlert | None) -> np.ndarray:
-    """Draw labelled boxes for humans/objects/plants and a bottom status strip."""
-    if alert is None:
-        return img_bgr
-    out = img_bgr.copy()
-    h, w = out.shape[:2]
+def estimate_canopy_height(mask: np.ndarray, camera_height_m: float, distance_m: float,
+                           vfov_deg: float = CAMERA_VFOV_DEG,
+                           tilt_deg: float = CAMERA_TILT_DEG,
+                           base_offset_m: float = 0.0) -> HeightResult:
+    """Average, minimum and maximum plant height of the crop row in view.
 
-    for det in alert.humans + alert.objects + alert.plants:
-        color = _ALERT_COLORS_BGR[det.category]
-        x1, y1, x2, y2 = det.bbox
-        cv2.rectangle(out, (x1, y1), (x2, y2), color, 2)
-        tag = f"{det.label} {det.confidence * 100:.0f}%"
-        (tw, th), _ = cv2.getTextSize(tag, cv2.FONT_HERSHEY_SIMPLEX, 0.45, 1)
-        ty = max(th + 6, y1)
-        cv2.rectangle(out, (x1, ty - th - 6), (x1 + tw + 8, ty), color, -1)
-        cv2.putText(out, tag, (x1 + 4, ty - 4), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (15, 15, 15), 1, cv2.LINE_AA)
+    1. For every image column that contains leaf pixels (the vegetation mask
+       from segment_vegetation), take the topmost leaf pixel: the canopy top.
+    2. Smooth that profile with a narrow median filter so one noisy column
+       cannot set the result.
+    3. Convert each canopy-top row to centimetres with row_height_cm().
+    4. Report the mean as the average, and the 5th / 95th percentiles as the
+       minimum / maximum, so a single stray leaf tip or speck is ignored.
 
-    strip_colors = {"red": (40, 40, 200), "orange": (20, 120, 200), "green": (40, 120, 40), "gray": (50, 50, 50)}
-    strip_h = 26
-    cv2.rectangle(out, (0, h - strip_h), (w, h), strip_colors[alert.level], -1)
-    cv2.putText(out, alert.message, (10, h - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
-    return out
+    Mount the camera level and LOWER than the plant tops, facing the row from
+    the side. Then each row behind the first one appears lower in the image
+    than the first row (it is further away), so the topmost leaf pixel in each
+    column belongs to the first row, with sky behind it. With the camera above
+    the canopy the opposite happens: rows further back sit higher in the image
+    and read as taller plants. That case is refused (step 5).
+
+    base_offset_m: how far the soil (or water) the plants stand in is BELOW
+    the ground the rover and camera height are measured from. Heights are
+    measured from the plant base, so this is added to the geometric height.
+    """
+    h, w = mask.shape[:2]
+    lo_cm, hi_cm = (float(v) for v in row_height_cm([h - 1, 0], h, camera_height_m,
+                                                     distance_m, vfov_deg, tilt_deg))
+    offset_cm = base_offset_m * 100.0
+    window = (round(lo_cm + offset_cm, 1), round(hi_cm + offset_cm, 1))
+    cm_per_px = distance_m * 100.0 / _focal_px(h, vfov_deg)
+
+    veg = mask > 0
+    cols = np.flatnonzero(veg.any(axis=0))
+
+    def unmeasured(reason: str) -> HeightResult:
+        return HeightResult(None, None, None, window, cm_per_px, int(cols.size), reason)
+
+    if cols.size < w * HEIGHT_MIN_COLUMNS_PCT / 100.0:
+        return unmeasured("Too little of the crop row is in view to measure height.")
+
+    top = veg.argmax(axis=0)[cols].astype(np.float64)    # first leaf pixel from the top
+    if np.mean(top == 0) * 100.0 > HEIGHT_TOP_CUT_PCT:
+        return unmeasured(f"The canopy runs past the top of the frame (above {hi_cm:.0f} cm).")
+
+    top = _median_smooth(top, max(5, (w // 200) | 1))
+    heights = row_height_cm(top, h, camera_height_m, distance_m, vfov_deg, tilt_deg)
+    heights = heights[np.isfinite(heights)]
+
+    # 5. The canopy must stand above the camera (see the docstring).
+    #    Both numbers are from the rover's ground.
+    if heights.size and float(np.median(heights)) <= camera_height_m * 100.0:
+        return unmeasured(
+            f"The canopy reads lower than the camera ({camera_height_m * 100:.0f} cm), so rows "
+            "behind the first one would look taller. Lower the camera below the plant tops.")
+
+    heights = heights + offset_cm          # from the plant base, not the rover's ground
+    heights = heights[heights > 0]
+    if heights.size == 0:
+        return unmeasured("The camera height and distance give no valid heights.")
+
+    return HeightResult(
+        avg_cm=round(float(np.mean(heights)), 1),
+        min_cm=round(float(np.percentile(heights, HEIGHT_LOW_PCT)), 1),
+        max_cm=round(float(np.percentile(heights, HEIGHT_HIGH_PCT)), 1),
+        window_cm=window,
+        cm_per_px=cm_per_px,
+        columns=int(heights.size),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Leaf Color Chart calibration: hue bands from a photo of the physical chart
+# ---------------------------------------------------------------------------
+class LccCalibrationError(ValueError):
+    """The photo does not show four separable LCC panels."""
+
+
+def calibrate_lcc(img_bgr: np.ndarray, current_bands: dict | None = None) -> dict:
+    """Measure the four panels of a photographed LCC and suggest hue bands.
+
+    The chart should lie flat on white paper, fill most of the frame, in shade
+    or overcast light, photographed with the rover camera at its field
+    settings. Panels are numbered by lightness (lightest = Panel 2, darkest =
+    Panel 5), so the chart's orientation in the photo does not matter.
+
+    Each boundary between neighbouring panels is the midpoint of their median
+    hues. The outer edges keep the current band if it is wider, so leaves
+    yellower than Panel 2 or darker than Panel 5 still land in a panel.
+    """
+    hsv = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2HSV)
+    lab = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2LAB)
+    raw = cv2.inRange(hsv, np.array([20, 30, 12]), np.array([90, 255, 255]))
+    raw = cv2.morphologyEx(raw, cv2.MORPH_OPEN, np.ones((5, 5), np.uint8))
+    contours, _ = cv2.findContours(raw, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    min_area = img_bgr.shape[0] * img_bgr.shape[1] * 0.01
+    regions = sorted((c for c in contours if cv2.contourArea(c) > min_area),
+                     key=cv2.contourArea, reverse=True)
+    if len(regions) < 4:
+        raise LccCalibrationError(
+            f"Found {len(regions)} chart panel{'s' if len(regions) != 1 else ''}, need 4. "
+            "Lay the chart flat on white paper, fill the frame and avoid glare.")
+
+    side = max(3, int(min(img_bgr.shape[:2]) * 0.01)) | 1
+    erode = np.ones((side, side), np.uint8)
+    panels = []
+    for cnt in regions[:4]:
+        single = np.zeros(raw.shape, np.uint8)
+        cv2.drawContours(single, [cnt], -1, 255, thickness=cv2.FILLED)
+        single = cv2.erode(single, erode, iterations=2)    # keep away from the edges
+        px = single > 0
+        if np.count_nonzero(px) < 50:
+            raise LccCalibrationError("A chart panel is too small in the photo. Move closer.")
+        hues = hsv[:, :, 0][px].astype(np.float32)
+        panels.append({
+            "hue": float(np.median(hues)),
+            "hue_iqr": [float(v) for v in np.percentile(hues, [25, 75])],
+            "hue_p5_p95": [float(v) for v in np.percentile(hues, [5, 95])],
+            "lightness": float(np.median(lab[:, :, 0][px])) * 100.0 / 255.0,
+        })
+    panels.sort(key=lambda p: -p["lightness"])          # lightest first
+    for n, p in zip((2, 3, 4, 5), panels):
+        p["panel"] = n
+    by = {p["panel"]: p for p in panels}
+
+    for n in (2, 3, 4):
+        if by[n + 1]["hue"] <= by[n]["hue"]:
+            raise LccCalibrationError(
+                f"Panels {n} and {n + 1} have the same or reversed hue "
+                f"({by[n]['hue']:.0f} and {by[n + 1]['hue']:.0f}), so hue cannot separate them "
+                "in this photo. Retake it in even light.")
+
+    cuts = {n: int(math.floor((by[n]["hue"] + by[n + 1]["hue"]) / 2.0)) for n in (2, 3, 4)}
+    cur = current_bands or {}
+    p2_lo = int(math.floor(by[2]["hue_p5_p95"][0]))
+    p5_hi = int(math.ceil(by[5]["hue_p5_p95"][1]))
+    if 2 in cur:
+        p2_lo = min(p2_lo, int(cur[2][0]))
+    if 5 in cur:
+        p5_hi = max(p5_hi, int(cur[5][1]))
+    bands = {2: [max(0, min(p2_lo, cuts[2])), cuts[2]],
+             3: [cuts[2] + 1, cuts[3]],
+             4: [cuts[3] + 1, cuts[4]],
+             5: [cuts[4] + 1, min(179, max(p5_hi, cuts[4] + 1))]}
+
+    warnings = []
+    for n in (2, 3, 4):
+        if bands[n][0] > bands[n][1]:
+            raise LccCalibrationError(
+                f"Panel {n} gets no whole-number hue of its own "
+                f"(panel hues {by[n]['hue']:.0f} and {by[n + 1]['hue']:.0f}). Retake the photo.")
+        if by[n]["hue_iqr"][1] >= by[n + 1]["hue_iqr"][0]:
+            warnings.append(f"Panels {n} and {n + 1} overlap in hue; expect some mix-ups between them.")
+    return {"panels": panels, "bands": {str(n): b for n, b in bands.items()}, "warnings": warnings}
 
 
 def encode_thumbnail(img_bgr: np.ndarray, max_dim: int = 480) -> bytes:
