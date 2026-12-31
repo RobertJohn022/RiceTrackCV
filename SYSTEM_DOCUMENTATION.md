@@ -17,7 +17,7 @@ flowchart TD
         MPU["MPU-6050 IMU (I2C 400kHz)<br/>• Boot Base-Tilt Calibration<br/>• Zero-Velocity Drift Lock<br/>• PID Straight-Line Compass<br/>• 4-Phase Anti-Overshoot 90° Turn"]
         GPS["NEO-6M GPS (UART2 @ 9600)<br/>• NMEA $GPGGA/$GNGGA Parser<br/>• Live Lat / Lon / Sats"]
         PWM["Dual BTS7960 43A Drivers (1kHz PWM)<br/>• Left & Right MY1016Z2 24V Motors"]
-        ESP_WEB["Direct Web Controller (Port 80)<br/>• Backup Drive Pad<br/>• Live /telemetry JSON API<br/>• 2 s Command-Loss Failsafe"]
+        ESP_WEB["Direct Web Controller (Port 80)<br/>• Backup Drive Pad<br/>• Live /telemetry JSON API"]
         AP --> ESP_WEB
         MPU --> PWM
         ESP_WEB --> PWM
@@ -26,9 +26,9 @@ flowchart TD
 
     subgraph RPI["Raspberry Pi 4B (Vision, AI & Mission Hub)"]
         WIFI["Wi-Fi Client (wlan0)<br/>Static IP: 192.168.4.50<br/>Auto-Connect Watchdog Service"]
-        FASTAPI["FastAPI Web App (Port 8000)<br/>web_app.py + index.html"]
+        FASTAPI["FastAPI Web App (Port 8000)<br/>web_app.py + templates/index.html"]
         CV["OpenCV / IRRI LCC Vision Engine<br/>• Vegetation Segmentation<br/>• Hue / CIE Lab Canopy Health"]
-        DB["SQLite Database (data/ricetrack.db)<br/>• Inspection Records & Thumbnails<br/>• Validation & CSV/PDF Reports"]
+        DB["SQLite Database (ricetrack.db)<br/>• Inspection Records & Thumbnails<br/>• Validation & CSV/PDF Reports"]
         ROVING["Instructed Roving Planner<br/>• Multi-leg Field Missions<br/>• Inverted Step Retrace"]
         WIFI --> FASTAPI
         FASTAPI --> CV
@@ -72,7 +72,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **Pi Camera Module v2.1** | 15-pin CSI-2 ribbon | Sony IMX219, binned full-sensor mode 1640×1232, 48.8° vertical field of view |
 | **ESP32 command link** | USB serial, 115200 baud | newline-delimited JSON, plus Wi-Fi as the alternate path |
-| **Power** | Two 12V 12Ah e-bike batteries in series (24V 12Ah) → 5.1V buck converter | USB-C, or header pins 2/4 with GND on pin 6 |
+| **Power** | 24V → 5.1V buck converter | USB-C, or header pins 2/4 with GND on pin 6 |
 
 Nothing is wired to the Pi's GPIO header for the ESP32 link. There is no
 hardware-UART connection between the two boards.
@@ -85,9 +85,6 @@ hardware-UART connection between the two boards.
 | Pi → ESP32 | `{"c":"t","dir":"left","deg":90}` | closed-loop turn |
 | Pi → ESP32 | `{"c":"ry"}` / `{"c":"p"}` | zero the yaw / ping |
 | ESP32 → Pi | `{"t":"i","r":..,"p":..,"y":..,"ok":1}` | IMU, 20 Hz |
-| ESP32 → Pi | `{"t":"g","s":"fix","la":..,"lo":..,"n":8}` | GPS, 1 Hz |
-| ESP32 → Pi | `{"t":"s","l":{"d":..,"dir":".."},"r":{..},"fs":0,"up":42}` | driver state, 1 Hz |
-| ESP32 → Pi | `{"t":"fs","stopped":true}` | the failsafe stopped the motors |
 | ESP32 → Pi | `{"t":"k"}` / `{"t":"ack",..}` / `{"t":"turn_done",..}` | pong / yaw zeroed / turn finished |
 
 The driver state reports only the duty and direction the ESP32 is driving the
@@ -107,7 +104,7 @@ driver or a motor is physically attached.
 
 ## 3. Core Control Algorithms (ESP32 Firmware)
 
-All real-time motion and sensor fusion logic lives in `firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino`.
+All real-time motion and sensor fusion logic lives in `esp32_firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino`.
 
 ### A. Automatic Bootup Calibration & Zero-Velocity Drift Lock
 1. **Bootup Base-Level Calibration**: On power-on, the ESP32 samples 200 full 14-byte MPU-6050 frames (with hardware 42 Hz Digital Low-Pass Filter enabled to reject motor vibration). Whatever physical angle the rover rests at becomes `0.0°` Roll and `0.0°` Pitch, and all 3 gyro biases (`gx`, `gy`, `gz`) are zeroed.
@@ -137,44 +134,52 @@ tests, not assumed. The turn integrates the absolute gyro rate, so it measures
 how far the rover turned but not in which direction; if the MPU-6050 is mounted
 inverted, use **Flip Sign** so the heading hold and the turn agree.
 
-### D. Command-Loss Failsafe
-The firmware stops both motors if no command arrives for **2 seconds** while
-they are running, and reports `{"t":"fs","stopped":true}`. Closed-loop turns
-are excluded because they finish on their own and send no commands meanwhile.
-The Raspberry Pi and the ESP32's own phone page each resend a held command
-about twice a second, so the timeout only fires when a link is really gone. The
-Pi separately stops a held manual command when the operator's page stops asking
-for telemetry. None of this replaces the physical E-stop.
+### D. Loss of Contact
+The firmware has no command timeout: once told to drive, it keeps driving until
+it receives a stop. The Raspberry Pi stops a held manual command when the
+operator's page stops asking for telemetry for 2.5 seconds, and repeats an
+unanswered stop until the ESP32 answers. A survey ends if the ESP32 sends
+nothing for 3 seconds. If the Pi crashes or its link to the ESP32 is gone, only the master
+switch stops the rover, so keep someone at it during every run.
 
 ---
 
 ## 4. Computer Vision & Web Application (Raspberry Pi 4B)
 
-The Raspberry Pi runs a FastAPI backend (`web_app.py`) serving a responsive web interface (`index.html`, with its styles and scripts under `static/css/` and `static/js/`) on **port 8000**.
+The Raspberry Pi runs a FastAPI backend (`web_app.py`) serving a responsive web interface (`templates/index.html`) on **port 8000**.
 
 ### Web Interface Tabs
 1. **Control**:
-   - **Live Camera Viewport**: live view from the Pi Camera (white balance locked per session), with **Start / Stop live view**, camera source and **Segmentation** overlay, and **Upload photo**.
+   - **Live Camera Viewport**: live view from the Pi Camera (white balance locked per session), with **Start / Stop live view**, camera source and **Segmentation** overlay, and **Upload photo**. The live view is a small preview (480 pixels wide, JPEG quality 60, at most about 15 pictures a second). The page asks for the newest picture only after the last one has arrived, so a slow Wi-Fi link lowers the frame rate instead of building up a delay. Captured and survey photos do not use the preview: they are taken from the camera's 1640×1232 frame. To change the preview, edit `LIVE_VIEW_WIDTH` and `LIVE_VIEW_JPEG_QUALITY` in `web_app.py`.
    - **Manual mode**: press-and-hold drive pad (`↑ ← ▢ → ↓`), **Capture**, and a **Controls** button that opens the keyboard shortcuts.
-   - **Automatic mode (crop survey)**: set the number of captures, the distance between them and the crop side (left/right). The rover drives forward, turns 90° toward the crop, captures and evaluates, turns back, repeats, then turns 180° and returns to the start. Shows the current and next step; **Abort** stops all motors immediately.
+   - **Automatic mode (crop survey)**: set the number of captures, the distance between them and the crop side (left/right). The rover drives forward, turns 90° toward the crop, captures and evaluates, turns back, repeats, then turns 180° and returns to the start. The **Speed factor** (seconds per metre) below the Start button converts distance to driving time; only the survey uses it. Shows the current and next step; **Abort** stops all motors immediately.
    - **Capturing card**: latest record, image status, IMU tilt and GPS toggles, the current standard, the analysis summary, and hardware diagnostics.
-2. **Field Map**: Leaflet map (served from `static/leaflet`, works offline; the satellite background needs internet). Shows each rice plot as a polygon coloured by its newest capture on the chosen date, a pin where the rover was for each capture, and the rover path. Click a plot for details; add, edit and delete plots here.
+2. **Field Map**: Leaflet map (built into `templates/index.html`, works offline). With internet the background is satellite or street pictures; without it the map switches by itself to **offline mode**, which draws the same plots, path and pins on a plain grid marked in metres and stops requesting pictures. Choosing **Offline (grid)** in the map's layer button keeps it offline. No map pictures are stored. Shows each rice plot as a polygon coloured by its newest capture on the chosen date, a pin where the rover was for each capture, and the rover path. Opening the map or switching site zooms to that site's rover path (or to its plots when no path is set). Click a plot for details; add, edit and delete plots here.
 3. **Records**: every saved evaluation, filterable by month, plot, variety and status. Open a record to see the full-quality and segmented images, download them, **edit** its plot, variety, GPS or height, or **delete** it. **Export CSV** for all records.
-4. **Validation**: reference readings paired with records. The validator measures height with a ruler and picks the closest **Leaf Color Chart panel (2–5)** rather than typing a hue, because a panel is a judgement a person can actually make in the field. Reported as **Height MAE / RMSE** in centimetres and **Panel MAE / Agreement** in LCC panel steps. Readings can be added, **edited** and **deleted**; **Export CSV**.
+4. **Validation**: manual reference readings (ruler height and Leaf Color Chart panel) paired with records, with height MAE/RMSE, panel MAE and panel agreement. Readings can be added, **edited** and **deleted**; **Export CSV**.
 5. **Standards**: one card per rice variety: Leaf Color Chart hue bands for Panels 2–5 (with **Calibrate** from a photo of the physical chart), whether Panel 5 counts as healthy, the healthy height range, and the Health Index weights (leaf colour / height, default 70/30).
-6. **Settings (gear icon, bottom of the sidebar)**: display options, **Camera mounting** (camera height, distance to crops, camera tilt, crop depth below the rover's ground, and the resulting measurable height), **Driving** (max tilt cut-off, speed factor), compass controls (`Zero heading`, `Flip sign`, `Turn 90°`), keyboard shortcuts, and the PDF manual.
+6. **Settings (gear icon, bottom of the sidebar)**: display options, **Camera mounting** (camera height, distance to crops, camera tilt, crop depth below the rover's ground, and the resulting measurable height), **Driving** (max tilt, which locks **Capture** and stops an automatic survey, but not manual driving), compass controls (`Zero heading`, `Flip sign`, `Turn 90°`), keyboard shortcuts, and the PDF manual. The **?** beside each camera, driving and compass setting explains it.
 
 ### How an evaluation works
 - **Leaf colour**: rice pixels are separated from the background (Excess Green + Otsu), the median hue is matched to the variety's LCC panel bands.
-- **Height**: the topmost plant pixel in each image column is converted to centimetres with the camera height (0.8 m pole), distance, tilt and field of view; average, minimum (5th percentile) and maximum (95th percentile) are reported. The camera must be below the plant tops, so plants shorter than camera height + crop depth are recorded as "not measured". A height is also refused when fewer than 20% of columns show plants, when the canopy runs past the top of the frame, or when the rover is tilted more than 3°.
-- **Coordinates**: a capture is geotagged only when the NEO-6M reports a real fix. Without one the record keeps an empty GPS field rather than a guessed position. As Chapter 3 FR4 specifies, the app keeps one fix per second and averages the most recent readings (the `gps_n` setting, 5 by default) into one coordinate; readings older than `gps_n` + 2 seconds are ignored so the position is not taken from where the rover was earlier.
-- **Verdict**: Health Index = colour weight × colour score + height weight × height score (default 70 / 30); **Healthy** at 80 or more. Each score is 100 at the centre of the variety's healthy range and falls linearly to 80 at its edges, floored at 0. When height was not measured, the index is the colour score alone. Otherwise a low result is labelled Needs Inspection – color, height, or both.
+- **Height**: the topmost plant pixel in each image column is converted to centimetres with the camera height, distance, tilt and field of view; average, minimum (5th percentile) and maximum (95th percentile) are reported. The camera must be below the plant tops, so plants shorter than camera height + crop depth are recorded as "not measured". A height is also refused when fewer than 20% of columns show plants, when the canopy runs past the top of the frame, or when the rover is tilted more than 3°.
+- **Coordinates**: a capture is geotagged with the **average of the last few GPS fixes** (the "gps_n" setting, 5 by default), as required by FR4, and only when there is a real fix. Without one the record keeps an empty GPS field rather than a guessed position.
+- **Verdict**: Health Index = colour weight × colour score + height weight × height score; **Healthy** at 80 or more. Each score is 100 at the centre of the variety's healthy range and falls linearly to 80 at its edges.
 - **Not** part of the verdict: median CIELAB L\*, a\*, b\* and the Dark Green Color Index are recorded for analysis only. There is no CIELAB distance (ΔE) comparison and no species check — any green pixel passing the thresholds counts as canopy, weeds included. Each capture is judged against the variety of the plot it was taken beside (nearest mapped plot within 25 m of the GPS position), or the current standard when it is outside every plot.
 
+- **Time, position and tilt** are noted when the photo is taken, not when Evaluate is pressed. The Pi has no clock battery, so timestamps follow the clock of the phone or laptop that has the page open.
+
 ### Where data is stored
-- `data/ricetrack.db` (SQLite): records, validation readings, varieties, plots, settings.
-- `data/captures/<date>/`: every capture as `<record ID>.jpg` (full quality) and `<record ID>_segmented.jpg` (smaller, leaf pixels marked). Record IDs are the capture date plus a number for that day, e.g. `2026-11-23-04`.
-- Back up the whole `data/` folder — the database and the images belong together.
+- `ricetrack.db` (SQLite): records, validation readings, varieties, plots, settings.
+- `captures/<date>/`: every capture as `<record ID>.jpg` (full quality) and `<record ID>_segmented.jpg` (smaller, leaf pixels marked). Record IDs are the capture date plus a number for that day, e.g. `2026-11-23-04`.
+- Back up `ricetrack.db` and the `captures` folder together.
+
+### Syncing the rover and the laptop
+The rover and the laptop each run RiceTrack with their own `ricetrack.db`. **Records → Sync**, pressed on the laptop (`http://localhost:8000`) while it is on the `RiceTrack-Rover` Wi-Fi and the rover is standing still, joins the two:
+- Records, validation readings, sites, plots and varieties end up the same on both. The newer edit wins, and a deletion on one is repeated on the other. Rover settings and the choice of current standard are kept separate.
+- Photos move from the Pi to the laptop's `captures` folder. The Pi deletes a photo only after the laptop's saved copy has the same SHA-256 checksum. The Pi keeps the record and its small thumbnail.
+- Record IDs follow the rover's. A laptop record whose ID the rover used for another capture gets the next free number.
+- An interrupted sync can be run again and carries on. The database is copied to `backups/` before each sync (the last 5 are kept), and the laptop's photos of a record deleted on the rover are moved to `captures/deleted/`.
 
 ---
 
@@ -182,23 +187,16 @@ The Raspberry Pi runs a FastAPI backend (`web_app.py`) serving a responsive web 
 
 | File / Folder | Purpose |
 | :--- | :--- |
-| `firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino` | Main ESP32 firmware (Wi-Fi AP, PWM motors, MPU-6050 PID compass, 4-phase turn controller, NEO-6M GPS, direct web UI). |
-| `firmware/esp32_mpu_gps_test/esp32_mpu_gps_test.ino` | Standalone zero-library diagnostic sketch for testing MPU-6050 + NEO-6M GPS in Arduino Serial Monitor. |
-| `firmware/esp32_ap_motor_test/` | Diagnostic sketch for the motor drivers over the Wi-Fi AP. |
-| `firmware/pi_camera_server.py` | Standalone Pi camera streaming server (not used by the web app). |
-| `web_app.py` | FastAPI backend server, camera manager, automatic survey worker, ESP32 Wi-Fi/Serial telemetry sync, and REST APIs. |
-| `index.html` | The web interface markup (Control, Field Map, Records, Validation, Standards, Settings). |
-| `static/css/` | Page styles, split by area: `base`, `layout`, `control`, `map`, `records`, `validation`, `standards`. |
-| `static/js/` | Page behaviour, split by area: `app`, `telemetry`, `camera`, `drive`, `survey`, `fieldmap`, `records`, `validation`, `standards`, `settings`. |
-| `static/leaflet/` | Leaflet 1.9.4 map library (served by the web app, so the Field Map works without internet). |
-| `vision.py` | OpenCV vegetation segmentation, IRRI 4-Panel LCC classification, plant height, LCC calibration. |
-| `database.py` | SQLite persistence (`data/ricetrack.db`) for inspection records, thumbnails, validation pairs, and auto-drive paths. |
+| `esp32_firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino` | Main ESP32 firmware (Wi-Fi AP, PWM motors, MPU-6050 PID compass, 4-phase turn controller, NEO-6M GPS, direct web UI). |
+| `esp32_firmware/esp32_mpu_gps_test/esp32_mpu_gps_test.ino` | Standalone zero-library diagnostic sketch for testing MPU-6050 + NEO-6M GPS in Arduino Serial Monitor. |
+| `web_app.py` | FastAPI backend server, camera manager, instructed roving worker, ESP32 Wi-Fi/Serial telemetry sync, and REST APIs. |
+| `templates/index.html` | Responsive RiceTrack Web UI (Control, Field Map, Records, Validation, Standards, Settings & Accessibility). |
+| `vision.py` | OpenCV vegetation segmentation, IRRI 4-Panel LCC classification, Hue & CIE Lab crop health scoring. |
+| `database.py` | SQLite persistence (`ricetrack.db`) for inspection records, thumbnails, validation pairs, and auto-drive paths. |
+| `rover_sync.py` | The Sync button: merges the laptop's and the rover's databases and moves photos to the laptop. |
 | `esp32_hardware.py` | Serial bridge, motor driver abstraction, IMU/GPS models, and PiCamera2/OpenCV camera provider. |
-| `common.py` | Shared agronomic `STANDARDS` defaults and the Leaf Color Chart band rules. |
-| `pdf_manuals.py` | Builds the PDF manual served at `/api/manuals/download.pdf`. |
-| `data/` | `ricetrack.db`, `captures/<date>/` and `auto_drive_path.json`. Back this folder up as a unit. |
-| `drivers/` | CP2102 USB-UART driver for Windows, installed by `install_esp32_driver.bat`. |
-| `archive/desktop_app/` | The retired PySide6 desktop application. Kept for reference; not maintained. |
+| `common.py` | Shared agronomic `STANDARDS` defaults and constants. |
+| `captures/` | Saved capture images, one folder per day (created automatically). |
 | `connect_to_esp32_ap.sh` | Configures Raspberry Pi `wlan0` as a static-IP (`192.168.4.50`) client of `RiceTrack-Rover` and installs the auto-reconnect watchdog. |
 | `esp32_wifi_watchdog.sh` | Background daemon (`esp32-wifi-connect.service`) that keeps the Pi automatically connected to the ESP32 AP on boot and after reboots. |
 | `enable_autostart.sh` | One-command setup for full autonomous field boot (Wi-Fi watchdog + `ricetrack.service` web server). |
@@ -208,7 +206,7 @@ The Raspberry Pi runs a FastAPI backend (`web_app.py`) serving a responsive web 
 ## 6. Setup & Deployment Guide
 
 ### Step 1: Flash the ESP32
-1. Open `firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino` in **Arduino IDE**.
+1. Open `esp32_firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino` in **Arduino IDE**.
 2. Select Board: **ESP32 Dev Module** (or `DOIT ESP32 DEVKIT V1`) and your COM port.
 3. Click **Upload (➔)**.
 4. Keep the rover **stationary for 1 second** on power-up while the MPU-6050 auto-calibrates its base tilt level and gyro bias.

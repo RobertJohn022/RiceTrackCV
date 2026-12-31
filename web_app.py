@@ -1,9 +1,9 @@
 """
 web_app.py
 ----------
-Option A Web Application for RiceTrack (ESP32-WROOM-32 + USB Camera).
+Web application for RiceTrack (Raspberry Pi 4B + ESP32 + Pi Camera Module v2.1).
 Exposes the complete 5-tab RiceTrack experience (Rover Control, Field Map,
-Records, Validation, Standards) over HTTP / MJPEG / REST using FastAPI.
+Records, Validation, Standards) over HTTP / REST using FastAPI.
 """
 
 from contextlib import asynccontextmanager
@@ -15,20 +15,22 @@ import os
 from pathlib import Path
 import threading
 import time
-from typing import Any
 
 import cv2
 from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from pydantic import BaseModel
 import numpy as np
+from PySide6.QtCore import Qt
 import uvicorn
 
-from common import STANDARDS, default_lcc_panels, healthy_hue_span, hue_is_healthy, lcc_bands
+from common import (
+    LCC_PANELS, STANDARDS, default_lcc_panels, healthy_hue_span, lcc_bands,
+)
 import database
 import pdf_manuals
+import rover_sync
 from esp32_hardware import (
     PINS,
     ESP32BTS7960Motors,
@@ -43,7 +45,7 @@ from vision import (
 )
 
 BASE_DIR = Path(__file__).resolve().parent
-TEMPLATE_PATH = BASE_DIR / "index.html"
+TEMPLATE_PATH = BASE_DIR / "templates" / "index.html"
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +70,10 @@ SURVEY_MAX_DISTANCE_M = 50.0
 # Stop a held manual drive command if the operator's page has not asked for
 # telemetry for this long. The page polls every 0.5 s.
 CLIENT_TIMEOUT_S = 2.5
+
+# The ESP32 sends readings several times a second. After this long without any,
+# the last tilt, heading and position no longer count as current.
+ESP32_SILENT_S = 3.0
 
 
 def _frame_to_data_url(img_bgr: np.ndarray, quality: int = 88) -> str:
@@ -150,9 +156,12 @@ class WebHardwareHub:
         self._gps_fixes: list = []
 
         # Connect hardware signals to WebHardwareHub state
-        self.imu.imu_reading.connect(self._on_imu_reading)
-        self.imu.imu_state.connect(self._on_imu_state)
-        self.gps.gps_changed.connect(self._on_gps_changed)
+        # DirectConnection: the readings arrive on the serial thread and this
+        # server runs no Qt event loop, so a queued signal is never delivered.
+        direct = Qt.ConnectionType.DirectConnection
+        self.imu.imu_reading.connect(self._on_imu_reading, direct)
+        self.imu.imu_state.connect(self._on_imu_state, direct)
+        self.gps.gps_changed.connect(self._on_gps_changed, direct)
 
         # Automatic crop survey state
         self.survey_active: bool = False
@@ -162,14 +171,9 @@ class WebHardwareHub:
         # unwinds without stomping on the command they just gave.
         self._survey_yield_to_manual: bool = False
 
-        self.live_hue: float | None = None
-        self.live_panel: str = "--"
-        self.live_in_band: bool = True
-        self.live_summary: str = "--"
-        self._last_live_eval_t: float = 0.0
-        self._last_live_result: Any = None
         self._esp_wifi_imu_ts: float = 0.0
         self._esp_wifi_gps_ts: float = 0.0
+        self._serial_imu_ts: float = 0.0   # last IMU reading that came over USB serial
         self._serial_gps_ts: float = 0.0   # last real GPS reading that came over USB serial
 
         self._running = False
@@ -179,12 +183,17 @@ class WebHardwareHub:
         # twice a second, so a longer gap means the phone is gone (screen off,
         # tab closed, out of Wi-Fi range) and a held drive command must stop.
         self.last_client_poll: float = 0.0
+        # Which page is driving, and the number of the last drive command it sent.
+        self.drive_client: str = ""
+        self._drive_seq: int = 0
 
         # Ordered Wi-Fi command sender (see _wifi_send)
         self._wifi_cv = threading.Condition()
         self._wifi_next: str | None = None
         self._wifi_thread: threading.Thread | None = None
         self.wifi_cmd_ok: bool | None = None
+        self._stop_retry_until: float = 0.0   # see _retry_stop
+        self._turn_started: float = 0.0       # see manual_turn
 
     def _initial_survey_state(self) -> dict:
         return {
@@ -213,6 +222,8 @@ class WebHardwareHub:
         # Do not let disconnected serial simulation overwrite live ESP32 Wi-Fi IMU telemetry
         if not self.imu._bridge.connected and (time.monotonic() - self._esp_wifi_imu_ts) < 2.5:
             return
+        if self.imu._bridge.connected:
+            self._serial_imu_ts = time.monotonic()
         self.roll = float(roll)
         self.pitch = float(pitch)
         self.yaw = round(self.imu.yaw, 1)
@@ -275,7 +286,7 @@ class WebHardwareHub:
         now = time.monotonic()
         recent = [f for f in self._gps_fixes[-n:] if (now - f[0]) <= n + 2.0]
         if not recent:
-            return f"{self.lat:.5f}, {self.lon:.5f}", 1
+            return "", 0        # the last fix is old: the rover may have moved since
         lat = sum(f[1] for f in recent) / len(recent)
         lon = sum(f[2] for f in recent) / len(recent)
         return f"{lat:.5f}, {lon:.5f}", len(recent)
@@ -298,9 +309,19 @@ class WebHardwareHub:
         self.imu.stop()
         self.gps.stop()
 
-    def execute_drive(self, cmd: str):
+    def execute_drive(self, cmd: str, client: str = "", seq: int = 0):
         norm = (cmd or "stop").lower().strip()
         with self._lock:
+            # On weak Wi-Fi a page's "forward" can arrive after the "stop" that
+            # followed it. The page numbers its commands, so ignore the older one.
+            if client:
+                if client == self.drive_client and seq <= self._drive_seq:
+                    return
+                if client == self.drive_client or norm in ("forward", "backward", "left", "right"):
+                    self.drive_client, self._drive_seq = client, seq
+                    self.last_client_poll = time.monotonic()
+            elif norm != "stop":
+                self.drive_client, self._drive_seq = "", 0      # a page that sends no ID
             # Any manual command takes the rover off an automatic survey. The
             # flags are cleared inline because self._lock is not reentrant and
             # stop_auto_survey() would try to take it again.
@@ -315,6 +336,10 @@ class WebHardwareHub:
 
             if norm not in ("forward", "backward", "left", "right"):
                 norm = "stop"
+            # Over USB the ESP32 ignores a drive command until a turn has ended,
+            # so end the turn first.
+            if norm != "stop" and self.motor_cmd.startswith("turn_"):
+                self.motors.stop()
             self._send_esp32_cmd(norm)
             self.motor_cmd = norm
             self.speed = self._drive_speed(norm)
@@ -323,6 +348,7 @@ class WebHardwareHub:
         frame = self.camera.capture_still()
         if frame is None:
             return None
+        info = _capture_info()
         try:
             res = evaluate(frame)
             rec = {
@@ -338,10 +364,12 @@ class WebHardwareHub:
                 "segmentation_v_min": 12,
                 # Same rule as a manual capture: only a real GPS fix is
                 # stored, averaged over the last gps_n readings (FR4).
-                "gps": self.capture_gps()[0],
+                "gps": info["gps"][0],
+                "captured_at": info["captured_at"],
             }
             # The rover has just turned to face the crop, so this is a live capture.
-            rec.update(_measurement_fields(res, _measure_height(res.mask, live=True)))
+            rec.update(_measurement_fields(res, _measure_height(res.mask, live=True,
+                                                                 tilt=info["tilt"])))
             rec_id = database.insert_record(rec)
             return rec_id
         except Exception:
@@ -536,24 +564,66 @@ class WebHardwareHub:
             try:
                 urllib.request.urlopen(f"{self.ESP32_WIFI_URL}?{query}", timeout=0.8).read()
                 self.wifi_cmd_ok = True
+                self._stop_retry_until = 0.0
             except Exception:
                 self.wifi_cmd_ok = False
+                self._retry_stop(query)
 
-    def _send_keepalive(self):
-        """Re-send whatever the rover is already doing.
+    def _retry_stop(self, query: str):
+        """Send a "stop" that did not get through again, until it does.
 
-        The ESP32 stops by itself if it hears no command for 2 seconds, so a
-        held drive command and the survey's straight runs have to be repeated.
-        Turns are left out: the ESP32 finishes those on its own and re-sending
-        would start the turn again.
+        The ESP32 has no timeout of its own, so a stop lost to a short Wi-Fi
+        drop would leave the rover driving. A newer command replaces the retry,
+        and it is not needed while USB carries the stop.
         """
-        cmd = self.motor_cmd
-        if cmd not in ("forward", "backward", "left", "right"):
+        now = time.monotonic()
+        if query != "act=stop" or self.serial_link_live():
+            self._stop_retry_until = 0.0
             return
-        if self.serial_link_live():
-            self.motors.execute(cmd, force=True)
-        else:
-            self._wifi_send(f"act={cmd}&spd={PINS.drive_duty}")
+        # Once the ESP32 has answered over Wi-Fi, never give up: it keeps driving
+        # until a stop arrives. The 10 s limit is for a computer with no rover.
+        if self._esp_wifi_gps_ts:
+            self._stop_retry_until = now + 10.0
+        if not self._stop_retry_until:
+            self._stop_retry_until = now + 10.0
+        if now > self._stop_retry_until:
+            self._stop_retry_until = 0.0
+            return
+        time.sleep(0.2)
+        with self._wifi_cv:
+            if self._wifi_next is None:
+                self._wifi_next = query
+
+    def _stop_turn_after(self, seconds: float):
+        """Stop a turn started from the Settings buttons if it is still running.
+
+        The ESP32 ends a turn by gyro angle. If the gyro stops answering, its
+        firmware would keep turning, so the Pi sends a stop as a backup.
+        """
+        cmd, started = self.motor_cmd, self._turn_started
+
+        def _late_stop():
+            time.sleep(seconds)
+            if (self.motor_cmd == cmd and self._turn_started == started
+                    and not self.survey_active):
+                self.execute_drive("stop")
+
+        threading.Thread(target=_late_stop, daemon=True).start()
+
+    def manual_turn(self, turn_dir: str, degrees: float) -> dict:
+        """One closed-loop turn from the Settings buttons."""
+        turn_dir = str(turn_dir or "").lower().strip()
+        if turn_dir not in ("left", "right") or not 1.0 < degrees <= 180.0:
+            return {"ok": False, "error": "Turn left or right, by 2 to 180 degrees."}
+        with self._lock:
+            if self.survey_active:
+                return {"ok": False, "error": "A survey is running. Abort it first."}
+            self._send_esp32_cmd("turn_deg", turn_dir=turn_dir, deg=degrees)
+            self.motor_cmd = f"turn_{turn_dir}"
+            self._turn_started = time.monotonic()
+        nominal_s = (degrees / 90.0) * SURVEY_SEC_PER_90DEG
+        self._stop_turn_after(nominal_s * 2.5 if self.imu_ok else nominal_s)
+        return {"ok": True}
 
     def _drive_speed(self, cmd: str) -> float:
         if cmd in ("forward", "backward"):
@@ -795,7 +865,7 @@ class WebHardwareHub:
         motors_present = (
             not simulating
             and telemetry_ok
-            and (bool(left.get("connected")) or bool(right.get("connected")))
+            and (bool(left.get("reported")) or bool(right.get("reported")))
         )
 
         return [
@@ -806,12 +876,31 @@ class WebHardwareHub:
             {"key": "motors", "label": "Motors", "present": motors_present},
         ]
 
+    def _check_esp32_silence(self, now: float):
+        """Drop readings that stopped arriving, instead of showing the last ones.
+
+        Without this a lost ESP32 link froze the tilt at its last value, so the
+        tilt limit could no longer stop a survey or lock Capture.
+        """
+        heard = max(self._esp_wifi_imu_ts, self._serial_imu_ts)
+        if self.imu_ok and heard and now - heard > ESP32_SILENT_S:
+            self.imu._ok = False        # so the next USB reading reports it back
+            self.imu_ok = False
+            self.roll = self.pitch = 0.0
+        heard = max(self._esp_wifi_gps_ts, self._serial_gps_ts)
+        if self.gps_state != "none" and heard and now - heard > 5.0:
+            self.gps_state = "none"
+            self.sats = 0
+        heard = max(self._esp_wifi_imu_ts, self._esp_wifi_gps_ts, self._serial_imu_ts)
+        if (self.survey_active and heard and now - heard > ESP32_SILENT_S
+                and not self.serial_link_live()):
+            self.stop_auto_survey("lost contact with the ESP32")
+
     def _loop(self):
         last_tick = time.monotonic()
         last_imu_retry = 0.0
         last_gps_scan = 0.0
         last_esp_wifi_poll = 0.0
-        last_keepalive = 0.0
         while self._running:
             now = time.monotonic()
 
@@ -824,13 +913,9 @@ class WebHardwareHub:
                     and (now - self.last_client_poll) > CLIENT_TIMEOUT_S):
                 self.execute_drive("stop")
 
-            # 0b. Keep the current command alive (see _send_keepalive).
-            if (now - last_keepalive) >= 0.6:
-                last_keepalive = now
-                try:
-                    self._send_keepalive()
-                except Exception:
-                    pass
+            #     A held command is sent once and never repeated: the ESP32 keeps
+            #     driving until it is told to stop, and every repeat would reset
+            #     its straight-line heading and let the rover drift.
 
             # 1. Read the MPU-6050. The ESP32 owns the sensor (I2C on its
             #    GPIO 21/22) and forwards roll/pitch/yaw at 20 Hz; the Pi only
@@ -844,9 +929,9 @@ class WebHardwareHub:
                     pass
 
             # 1b. Sync MPU-6050 & NEO-6M GPS telemetry from ESP32 AP over Wi-Fi whenever serial isn't supplying live IMU
-            # The Wi-Fi firmware (ricetrack_esp32_ap_web.ino) only sends IMU lines over
-            # USB, never GPS, so keep polling Wi-Fi for GPS while USB has no GPS.
-            serial_imu_live = self.imu._bridge.connected and self.imu_ok
+            # "Live" means a reading really arrived over USB in the last second. An open
+            # port is not enough: the Pi's own UART opens with nothing connected to it.
+            serial_imu_live = self.imu._bridge.connected and (now - self._serial_imu_ts) < 1.0
             serial_gps_live = (now - self._serial_gps_ts) < 3.0
             if (not serial_imu_live or not serial_gps_live) and (now - last_esp_wifi_poll) >= 0.20:
                 last_esp_wifi_poll = now
@@ -880,6 +965,8 @@ class WebHardwareHub:
                 except Exception:
                     pass
 
+            self._check_esp32_silence(time.monotonic())
+
             # 2. Read the NEO-6M. The ESP32 owns it too (UART2 on its
             #    GPIO 16/17 at 9600 baud) and forwards the parsed position.
             if self.gps._serial is None and (now - last_gps_scan) >= 2.0:
@@ -892,27 +979,6 @@ class WebHardwareHub:
                 self.gps._poll()
             except Exception:
                 pass
-
-            # 3. Evaluate live camera frame ~4x/sec if connected
-            frame = self.camera.last_frame
-            if frame is not None and (now - self._last_live_eval_t) >= 0.25:
-                self._last_live_eval_t = now
-                try:
-                    res = evaluate(frame)
-                    self._last_live_result = res
-                    self.live_hue = res.median_hue
-                    self.live_panel = res.panel
-                    self.live_in_band = hue_is_healthy(res.median_hue, lcc_bands())
-                    self.live_summary = (
-                        f"Coverage {res.coverage_pct:.0f}% · Lab {res.lab_l:.0f}/{res.lab_a:.0f}/{res.lab_b:.0f}"
-                    )
-                except NoVegetationDetected:
-                    self._last_live_result = None
-                    self.live_hue = None
-                    self.live_panel = "--"
-                    self.live_summary = "No leaf canopy in frame"
-                except Exception:
-                    self._last_live_result = None
 
             # 1-second tick: refresh the GPS fix state.
             if (now - last_tick) >= 1.0:
@@ -935,7 +1001,6 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(title="RiceTrack Web Application", version="1.0.0", lifespan=lifespan)
-app.mount("/static", StaticFiles(directory=BASE_DIR / "static"), name="static")
 
 app.add_middleware(
     CORSMiddleware,
@@ -946,8 +1011,13 @@ app.add_middleware(
 )
 
 
+rover_sync.setup(app, hub, host_is_raspberry_pi)      # the Sync button (Records tab)
+
+
 class DriveRequest(BaseModel):
     command: str
+    client: str = ""      # which open page sent it
+    seq: int = 0          # that page's command number
 
 
 class CameraSelectRequest(BaseModel):
@@ -957,7 +1027,7 @@ class CameraSelectRequest(BaseModel):
 class ValidationInput(BaseModel):
     record_id: str
     manual_height: float
-    manual_hue: float
+    manual_panel: int        # Leaf Color Chart panel the validator picked (2-5)
     notes: str = ""
 
 
@@ -995,11 +1065,21 @@ class AutoSurveyRequest(BaseModel):
 HEIGHT_MAX_TILT_DEG = 3.0
 
 
-def _measure_height(mask: np.ndarray, live: bool) -> HeightResult:
+def _rover_tilt() -> float | None:
+    return max(abs(hub.roll), abs(hub.pitch)) if hub.imu_ok else None
+
+
+def _capture_info() -> dict:
+    """Time, averaged GPS and tilt at the moment a photo is taken (FR4)."""
+    return {"captured_at": database.local_now().isoformat(timespec="seconds"),
+            "gps": hub.capture_gps(), "tilt": _rover_tilt()}
+
+
+def _measure_height(mask: np.ndarray, live: bool, tilt: float | None = None) -> HeightResult:
     """Plant height from the leaf mask, using the camera setup on the Standards tab.
 
-    `live` is True for photos the rover camera just took, so the rover's tilt
-    at that moment applies. Uploaded photos are assumed to come from the same
+    `live` is True for photos the rover camera took; `tilt` is the rover's tilt
+    at that moment, or None when the IMU was not answering. Uploaded photos are assumed to come from the same
     camera setup.
     """
     # The rover camera knows its own field of view; uploads assume the default module.
@@ -1008,8 +1088,7 @@ def _measure_height(mask: np.ndarray, live: bool) -> HeightResult:
                                  float(STANDARDS["camera_distance"]), vfov_deg=vfov,
                                  tilt_deg=float(STANDARDS.get("camera_tilt", 0.0)),
                                  base_offset_m=float(STANDARDS.get("crop_offset", 0.0)))
-    if live and hub.imu_ok:
-        tilt = max(abs(hub.roll), abs(hub.pitch))
+    if live and tilt is not None:
         if tilt > HEIGHT_MAX_TILT_DEG and est.measured:
             return dc_replace(
                 est, avg_cm=None, min_cm=None, max_cm=None,
@@ -1041,7 +1120,11 @@ def _height_summary(height: HeightResult) -> str:
     return f"Height not measured: {height.reason}"
 
 
-def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False) -> dict:
+def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False,
+                                info: dict | None = None) -> dict:
+    # `info` was noted when the photo was taken, which can be a while before
+    # Evaluate is pressed. The rover may have moved since.
+    info = info or _capture_info()
     orig_url = _frame_to_data_url(img_bgr)
     try:
         result = evaluate(img_bgr)
@@ -1060,7 +1143,7 @@ def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False) -> dict
 
     # Only a real fix is stored, averaged over the last gps_n readings (FR4).
     # Without a fix the record keeps an empty GPS field instead of a guess.
-    gps_str, gps_samples = hub.capture_gps()
+    gps_str, gps_samples = info["gps"]
     rec_dict = {
         "avg_hue": result.median_hue,
         "leaf_report": result.tone,
@@ -1073,8 +1156,9 @@ def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False) -> dict
         "hue_method": "median",
         "segmentation_v_min": 12,
         "gps": gps_str,
+        "captured_at": info["captured_at"],
     }
-    height = _measure_height(result.mask, live)
+    height = _measure_height(result.mask, live, info["tilt"])
     rec_dict.update(_measurement_fields(result, height))
     record_id = database.insert_record(rec_dict)
     saved_file = rec_dict.get("saved_file_path") or ""
@@ -1110,12 +1194,20 @@ def _evaluate_and_persist_frame(img_bgr: np.ndarray, live: bool = False) -> dict
 
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return TEMPLATE_PATH.read_text(encoding="utf-8")
+    # The page holds its own styles, scripts and map library. no-store makes the
+    # browser load the new page after an update instead of an old cached copy.
+    return HTMLResponse(TEMPLATE_PATH.read_text(encoding="utf-8"),
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/telemetry")
-def get_telemetry():
-    hub.last_client_poll = time.monotonic()
+def get_telemetry(client_time: str | None = None, client: str = ""):
+    if client_time:
+        database.set_client_time(client_time)
+    # Only the page that is driving keeps a held command alive. A second phone or
+    # laptop with the page open must not.
+    if not hub.drive_client or client == hub.drive_client:
+        hub.last_client_poll = time.monotonic()
     return {
         "roll": hub.roll,
         "pitch": hub.pitch,
@@ -1135,10 +1227,6 @@ def get_telemetry():
         "camera_detail": hub.camera.detail,
         "motor_link": hub.motors.link_status(),
         "modules": hub.module_status(),
-        "live_hue": hub.live_hue,
-        "live_panel": hub.live_panel,
-        "live_in_band": hub.live_in_band,
-        "live_summary": hub.live_summary,
         "survey": hub.get_survey_status(),
         "survey_cal": {
             "sec_per_meter": float(STANDARDS.get("sec_per_meter", 3.0)),
@@ -1150,45 +1238,55 @@ def get_telemetry():
     }
 
 
-LIVE_VIEW_WIDTH = 640
+# Live view quality. This is a preview only: Capture, Evaluate and the automatic
+# survey read the camera frame itself (1640x1232 on the Pi camera), so these two
+# numbers never change a saved photo or a measurement. Raise them for a sharper
+# live view, lower them for a faster one.
+LIVE_VIEW_WIDTH = 480
+LIVE_VIEW_JPEG_QUALITY = 60
 
 
-@app.get("/api/video_feed")
-def video_feed(overlay: int = Query(1)):
-    def gen():
-        while True:
-            frame = hub.camera.last_frame
-            if frame is None:
-                time.sleep(0.1)
-                continue
-            # Live view is a preview only: send it at a lower resolution.
-            h, w = frame.shape[:2]
-            if w > LIVE_VIEW_WIDTH:
-                frame = cv2.resize(frame, (LIVE_VIEW_WIDTH, int(h * LIVE_VIEW_WIDTH / w)), interpolation=cv2.INTER_AREA)
-            out = frame
-            if overlay and hub._last_live_result is not None:
-                try:
-                    mask = hub._last_live_result.mask
-                    if mask.shape[:2] != frame.shape[:2]:
-                        mask = cv2.resize(mask, (frame.shape[1], frame.shape[0]), interpolation=cv2.INTER_NEAREST)
-                    out = overlay_mask(frame, mask)
-                except Exception:
-                    out = frame
-            ok, buf = cv2.imencode(".jpg", out, [cv2.IMWRITE_JPEG_QUALITY, 80])
-            if ok:
-                yield (
-                    b"--frame\r\n"
-                    b"Content-Type: image/jpeg\r\n\r\n" + buf.tobytes() + b"\r\n"
-                )
-            time.sleep(0.05)
+@app.get("/api/live_frame")
+def live_frame(overlay: int = Query(0)):
+    """One small JPEG of the newest camera frame.
 
-    return StreamingResponse(gen(), media_type="multipart/x-mixed-replace; boundary=frame")
+    The page asks for the next picture only after the last one has arrived. A
+    continuous stream kept sending on a slow link, so old frames queued up and
+    the view fell seconds behind the rover.
+    """
+    frame = hub.camera.last_frame if hub.camera.is_connected else None
+    if frame is None:
+        return Response(status_code=503)
+    h, w = frame.shape[:2]
+    if w > LIVE_VIEW_WIDTH:
+        frame = cv2.resize(frame, (LIVE_VIEW_WIDTH, int(h * LIVE_VIEW_WIDTH / w)),
+                           interpolation=cv2.INTER_AREA)
+    if overlay:
+        try:
+            frame = overlay_mask(frame, evaluate(frame).mask)
+        except NoVegetationDetected:
+            pass
+    ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, LIVE_VIEW_JPEG_QUALITY])
+    if not ok:
+        return Response(status_code=503)
+    return Response(content=buf.tobytes(), media_type="image/jpeg",
+                    headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/drive")
 def drive_rover(req: DriveRequest):
-    hub.execute_drive(req.command)
+    hub.execute_drive(req.command, req.client, req.seq)
     return {"ok": True, "command": hub.motor_cmd, "speed": hub.speed}
+
+
+class TurnRequest(BaseModel):
+    direction: str
+    degrees: float = 90.0
+
+
+@app.post("/api/turn")
+def turn_rover(req: TurnRequest):
+    return hub.manual_turn(req.direction, req.degrees)
 
 
 @app.post("/api/auto_survey/start")
@@ -1234,7 +1332,7 @@ async def evaluate_upload(file: UploadFile = File(...)):
 #   1. /api/capture_still takes a full-resolution photo and returns it for review.
 #   2. /api/evaluate_pending segments, classifies and saves that photo.
 _pending_lock = threading.Lock()
-_pending_still: np.ndarray | None = None
+_pending_still: tuple[np.ndarray, dict] | None = None    # (photo, _capture_info())
 
 
 @app.post("/api/capture_still")
@@ -1243,8 +1341,9 @@ def capture_still():
     frame = hub.camera.capture_still()
     if frame is None:
         return {"ok": False, "error": "No camera frame available. Check the camera or upload a photo."}
+    info = _capture_info()
     with _pending_lock:
-        _pending_still = frame
+        _pending_still = (frame, info)
     return {"ok": True, "image": _frame_to_data_url(frame)}
 
 
@@ -1252,10 +1351,10 @@ def capture_still():
 def evaluate_pending():
     global _pending_still
     with _pending_lock:
-        frame = _pending_still
-    if frame is None:
+        pending = _pending_still
+    if pending is None:
         return {"error": "No captured photo to evaluate. Press Capture first."}
-    res = _evaluate_and_persist_frame(frame, live=True)
+    res = _evaluate_and_persist_frame(pending[0], live=True, info=pending[1])
     if "error" not in res:
         with _pending_lock:
             _pending_still = None
@@ -1298,6 +1397,9 @@ def get_map(date: str | None = None, site: int | None = None):
     """One field's plots with their status on one inspection day.
 
     Defaults to the newest day and the site the database lists first."""
+    sites = database.list_sites()
+    if sites and site not in [s["id"] for s in sites]:
+        site = sites[0]["id"]      # no site picked yet, or it was deleted
     data = database.map_overview(date, site)
     data["varieties"] = [{"id": v["id"], "name": v["name"]} for v in database.list_varieties()]
     return data
@@ -1388,10 +1490,9 @@ def get_records(
                 "health_index": r.get("health_index"),
                 "plot_id": r.get("plot_id"),
                 "variety_id": r.get("variety_id"),
-                "manual": bool(r.get("manual")),
-                "height_manual": bool(r.get("height_manual")),
                 # Where the image files are on the computer running RiceTrack
                 "file_path": r.get("file_path") if database.record_file(r.get("file_path")) else None,
+                "photo_device": r.get("photo_device"),    # who has the full photo, if not us
                 "seg_path": r.get("seg_path") if database.record_file(r.get("seg_path")) else None,
             }
         )
@@ -1519,6 +1620,8 @@ def get_validation():
     return {
         "metrics": database.validation_metrics(),
         "rows": database.fetch_validation_pairs(),
+        # Panel choices for the reference-reading form, named as on the chart
+        "panels": [{"n": n, "name": panel, "tone": tone} for n, panel, tone in LCC_PANELS],
     }
 
 
@@ -1528,7 +1631,7 @@ def add_validation(req: ValidationInput):
         val_id = database.insert_validation_reading(
             record_id=req.record_id,
             manual_height=req.manual_height,
-            manual_hue=req.manual_hue,
+            manual_panel=req.manual_panel,
             notes=req.notes,
         )
         return {"ok": True, "validation_id": val_id}
@@ -1538,14 +1641,15 @@ def add_validation(req: ValidationInput):
 
 class ValidationEdit(BaseModel):
     manual_height: float
-    manual_hue: float
+    manual_panel: int
     notes: str = ""
 
 
 @app.put("/api/validation/{validation_id}")
 def edit_validation(validation_id: int, req: ValidationEdit):
     try:
-        database.update_validation_reading(validation_id, req.manual_height, req.manual_hue, req.notes)
+        database.update_validation_reading(validation_id, req.manual_height,
+                                           req.manual_panel, req.notes)
         return {"ok": True}
     except ValueError as exc:
         return _bad_request(exc)
@@ -1569,11 +1673,12 @@ def export_validation_csv():
             "captured_at",
             "plot",
             "cv_height_cm",
-            "manual_height_cm",
+            "reference_height_cm",
             "height_error_cm",
             "cv_median_hue",
-            "manual_hue",
-            "hue_error",
+            "cv_panel",
+            "reference_panel",
+            "panel_error",
             "cv_lab_l",
             "cv_lab_a",
             "cv_lab_b",
@@ -1585,18 +1690,21 @@ def export_validation_csv():
         ]
     )
     for row in rows:
+        # Blank rather than the 100 cm placeholder when nothing measured it.
+        measured = row["cv_height_report"] != database.HEIGHT_NOT_MEASURED
         writer.writerow(
             [
                 row["validation_id"],
                 row["record_id"],
                 row["captured_at"],
                 row["plot"],
-                row["cv_height"],
+                row["cv_height"] if measured else "",
                 row["manual_height"],
-                round(row["height_error"], 2),
+                round(row["height_error"], 2) if measured else "",
                 row["cv_hue"],
-                row["manual_hue"],
-                round(row["hue_error"], 2),
+                "" if row["cv_panel"] is None else row["cv_panel"],
+                row["manual_panel"],
+                "" if row["panel_error"] is None else row["panel_error"],
                 row["cv_lab_l"],
                 row["cv_lab_a"],
                 row["cv_lab_b"],

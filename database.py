@@ -8,10 +8,11 @@ separately so manual/reference measurements do not masquerade as rover/CV
 measurements.
 """
 
+import hashlib
 import json
 import math
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from common import (
@@ -19,13 +20,12 @@ from common import (
     default_lcc_panels, healthy_hue_span, hue_is_healthy, lcc_bands,
 )
 
-DATA_DIR = Path(__file__).resolve().parent / "data"
-DB_PATH = DATA_DIR / "ricetrack.db"
-AUTO_DRIVE_JSON_PATH = DATA_DIR / "auto_drive_path.json"
+DB_PATH = Path(__file__).resolve().parent / "ricetrack.db"
+AUTO_DRIVE_JSON_PATH = Path(__file__).resolve().parent / "auto_drive_path.json"
 # Every capture is saved as image files, one folder per day:
-#   data/captures/2026-11-21/2026-11-21-03.jpg            full quality, as the camera took it
-#   data/captures/2026-11-21/2026-11-21-03_segmented.jpg  smaller copy with the leaf pixels marked
-CAPTURES_DIR = DATA_DIR / "captures"
+#   captures/2026-11-21/2026-11-21-03.jpg            full quality, as the camera took it
+#   captures/2026-11-21/2026-11-21-03_segmented.jpg  smaller copy with the leaf pixels marked
+CAPTURES_DIR = Path(__file__).resolve().parent / "captures"
 FULL_JPEG_QUALITY = 95
 SEGMENTED_MAX_WIDTH, SEGMENTED_JPEG_QUALITY = 960, 70
 
@@ -79,9 +79,35 @@ COLOR_WEIGHT_MIN, COLOR_WEIGHT_MAX = 21, 79
 _DISTINCT_ALLOWED = {"plot", "variant", "status"}
 
 
+# The Pi has no clock battery and no internet in the field, so its own clock can
+# be hours or days behind after a power cut. The operator's page sends its time
+# and the difference is kept here. Every record timestamp uses local_now().
+_clock_offset = timedelta(0)
+CLOCK_TOLERANCE_S = 5.0
+
+
+def set_client_time(text) -> None:
+    """Note the operator device's local time ('2026-12-29T15:30:00')."""
+    global _clock_offset
+    try:
+        client = datetime.fromisoformat(str(text))
+    except ValueError:
+        return
+    if client.tzinfo is not None or client.year < 2025:
+        return
+    offset = client - datetime.now()
+    if abs(offset.total_seconds()) <= CLOCK_TOLERANCE_S:
+        offset = timedelta(0)
+    if abs((offset - _clock_offset).total_seconds()) > CLOCK_TOLERANCE_S or not offset:
+        _clock_offset = offset
+
+
+def local_now() -> datetime:
+    return datetime.now() + _clock_offset
+
+
 def _connect():
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(DB_PATH)
+    conn = sqlite3.connect(DB_PATH, timeout=30)
     conn.row_factory = sqlite3.Row
     return conn
 
@@ -92,6 +118,53 @@ def _add_column_if_missing(conn, table: str, column: str, definition: str):
     }
     if column not in existing:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+
+
+SYNCED_TABLES = ("records", "validation_readings", "varieties", "sites", "plots")
+
+
+def _setup_sync():
+    """What rover_sync.py needs: every row has a uid that is the same on the
+    laptop and the rover, and every deletion is remembered. Safe to repeat."""
+    with _connect() as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS sync_deleted (uid TEXT PRIMARY KEY, kind TEXT NOT NULL)")
+        # The computer that holds the full photo when it is not on this one.
+        _add_column_if_missing(conn, "records", "photo_device", "TEXT")
+        for table in SYNCED_TABLES:
+            _add_column_if_missing(conn, table, "uid", "TEXT")
+            _add_column_if_missing(conn, table, "updated_at", "TEXT")
+        # Both databases started as copies of one file but number their records
+        # themselves. A uid made from the capture itself comes out the same on both.
+        used = {r["uid"] for r in conn.execute("SELECT uid FROM records WHERE uid IS NOT NULL")}
+        for r in conn.execute("SELECT id, captured_at, avg_hue, image FROM records "
+                              "WHERE uid IS NULL ORDER BY rowid").fetchall():
+            base = hashlib.sha256(f"{r['captured_at']}|{r['avg_hue']!r}|".encode()
+                                  + bytes(r["image"] or b"")).hexdigest()[:32]
+            uid, n = base, 1
+            while uid in used:
+                n += 1
+                uid = f"{base}-{n}"
+            used.add(uid)
+            conn.execute("UPDATE records SET uid = ? WHERE id = ?", (uid, r["id"]))
+        for r in conn.execute("SELECT v.id, v.created_at, v.manual_height, r.uid AS ruid "
+                              "FROM validation_readings AS v JOIN records AS r ON r.id = v.record_id "
+                              "WHERE v.uid IS NULL ORDER BY v.id").fetchall():
+            uid = hashlib.sha256(f"{r['ruid']}|{r['created_at']}|{r['manual_height']!r}"
+                                 .encode()).hexdigest()[:32]
+            if conn.execute("SELECT 1 FROM validation_readings WHERE uid = ?", (uid,)).fetchone():
+                continue                    # a double entry: gets a random uid below
+            conn.execute("UPDATE validation_readings SET uid = ? WHERE id = ?", (uid, r["id"]))
+        for table in SYNCED_TABLES:
+            conn.execute(f"UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE uid IS NULL")
+            conn.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{table}_uid ON {table}(uid)")
+            conn.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_new_uid AFTER INSERT ON {table}
+                WHEN NEW.uid IS NULL BEGIN
+                    UPDATE {table} SET uid = lower(hex(randomblob(16))) WHERE rowid = NEW.rowid;
+                END""")
+            conn.execute(f"""CREATE TRIGGER IF NOT EXISTS {table}_deleted AFTER DELETE ON {table}
+                WHEN OLD.uid IS NOT NULL BEGIN
+                    INSERT OR IGNORE INTO sync_deleted (uid, kind) VALUES (OLD.uid, '{table}');
+                END""")
 
 
 def init_db():
@@ -241,6 +314,8 @@ def init_db():
         _add_column_if_missing(conn, "plots", "site_id", "INTEGER")
         _add_column_if_missing(conn, "records", "plot_id", "INTEGER")
         _add_column_if_missing(conn, "records", "seg_path", "TEXT")
+        # 1 = the plot was picked by hand in Records, so it is not sorted again.
+        _add_column_if_missing(conn, "records", "plot_manual", "INTEGER")
 
         conn.execute(
             """
@@ -470,6 +545,15 @@ def recompute_all_statuses():
         recompute_variety_statuses(v["id"])
 
 
+def free_image_path(folder, stem, tail):
+    """folder/<stem><tail>, or <stem>_2<tail>... so no photo is ever overwritten."""
+    path, n = folder / f"{stem}{tail}", 1
+    while path.exists():
+        n += 1
+        path = folder / f"{stem}_{n}{tail}"
+    return path
+
+
 def save_capture_images(record_id, captured_at, raw_bgr=None, seg_bgr=None, thumb_bytes=None):
     """Write a capture's images under captures/<day>/ and return their paths
     relative to the project folder: (full image, segmented image). Either can
@@ -481,11 +565,11 @@ def save_capture_images(record_id, captured_at, raw_bgr=None, seg_bgr=None, thum
     try:
         day_dir.mkdir(parents=True, exist_ok=True)
         if raw_bgr is not None:
-            target = day_dir / f"{record_id}.jpg"
+            target = free_image_path(day_dir, record_id, ".jpg")
             cv2.imwrite(str(target), raw_bgr, [cv2.IMWRITE_JPEG_QUALITY, FULL_JPEG_QUALITY])
             full_rel = target.relative_to(CAPTURES_DIR.parent).as_posix()
         elif thumb_bytes:
-            target = day_dir / f"{record_id}_thumbnail.jpg"
+            target = free_image_path(day_dir, record_id, "_thumbnail.jpg")
             target.write_bytes(bytes(thumb_bytes))
             full_rel = target.relative_to(CAPTURES_DIR.parent).as_posix()
         if seg_bgr is not None:
@@ -493,7 +577,7 @@ def save_capture_images(record_id, captured_at, raw_bgr=None, seg_bgr=None, thum
             if w > SEGMENTED_MAX_WIDTH:
                 seg_bgr = cv2.resize(seg_bgr, (SEGMENTED_MAX_WIDTH, round(h * SEGMENTED_MAX_WIDTH / w)),
                                      interpolation=cv2.INTER_AREA)
-            target = day_dir / f"{record_id}_segmented.jpg"
+            target = free_image_path(day_dir, record_id, "_segmented.jpg")
             cv2.imwrite(str(target), seg_bgr, [cv2.IMWRITE_JPEG_QUALITY, SEGMENTED_JPEG_QUALITY])
             seg_rel = target.relative_to(CAPTURES_DIR.parent).as_posix()
     except Exception as exc:
@@ -575,7 +659,7 @@ def insert_record(record: dict) -> str:
     avg_hue = float(record["avg_hue"])
     leaf_report = record["leaf_report"]
     image_bytes = record.get("image")
-    captured_at = record.get("captured_at") or datetime.now().isoformat(timespec="seconds")
+    captured_at = record.get("captured_at") or local_now().isoformat(timespec="seconds")
 
     # Judge against the plot's variety when the plot has one, otherwise the
     # current standard, and remember which one it was.
@@ -605,6 +689,7 @@ def insert_record(record: dict) -> str:
     record["variety_name"] = variant
 
     with _connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")     # a sync must not take this ID meanwhile
         record_id = _next_id(conn, captured_at)
 
         file_path_rel, seg_path_rel = save_capture_images(
@@ -772,7 +857,7 @@ def insert_validation_reading(
                  health_index, status, notes)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (record_id, datetime.now().isoformat(timespec="seconds"), manual_height,
+            (record_id, local_now().isoformat(timespec="seconds"), manual_height,
              manual_panel, v["manual_hue"],
              v["height_error"], v["panel_error"], v["color_score"], v["height_score"],
              v["health_index"], v["status"], (notes or "").strip()),
@@ -794,12 +879,12 @@ def update_validation_reading(validation_id: int, manual_height, manual_panel, n
             """
             UPDATE validation_readings SET manual_height = ?, manual_panel = ?, manual_hue = ?,
                 height_error = ?, panel_error = ?, color_score = ?, height_score = ?,
-                health_index = ?, status = ?, notes = ?
+                health_index = ?, status = ?, notes = ?, updated_at = ?
             WHERE id = ?
             """,
             (manual_height, manual_panel, v["manual_hue"], v["height_error"], v["panel_error"],
              v["color_score"], v["height_score"], v["health_index"], v["status"],
-             (notes or "").strip(), int(validation_id)),
+             (notes or "").strip(), _now(), int(validation_id)),
         )
 
 
@@ -888,7 +973,9 @@ def validation_metrics() -> dict:
         "panel_matched": matched,
         "panel_mae": mae(panel_errors),
         "panel_rmse": rmse(panel_errors),
-        # Chapter 3's percentage of agreement: agreed ÷ total × 100
+        # Percentage of captures where the app and the validator read the same
+        # LCC panel. Chapter 3's expert agreement on Healthy / Needs Inspection
+        # is a separate figure and is not recorded by the app.
         "panel_agreement": 100.0 * matched / len(panel_errors) if panel_errors else None,
     }
 
@@ -988,7 +1075,7 @@ def fetch_auto_drive_path(limit: int = 100) -> list:
 # Rice varieties (named healthy-range standards) and rover-wide settings
 # ---------------------------------------------------------------------------
 def _now() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    return local_now().isoformat(timespec="seconds")
 
 
 def _row_bands(row) -> dict:
@@ -1558,14 +1645,14 @@ def save_site(site_id, name, path=None) -> dict:
         with _connect() as conn:
             if site_id is None:
                 cur = conn.execute(
-                    "INSERT INTO sites (name, path, created_at) VALUES (?, ?, ?)",
-                    (name, json.dumps(pts), _now()))
+                    "INSERT INTO sites (name, path, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                    (name, json.dumps(pts), _now(), _now()))
                 site_id = cur.lastrowid
             else:
                 if not conn.execute("SELECT 1 FROM sites WHERE id = ?", (int(site_id),)).fetchone():
                     raise ValueError("That site no longer exists.")
-                conn.execute("UPDATE sites SET name = ?, path = ? WHERE id = ?",
-                             (name, json.dumps(pts), int(site_id)))
+                conn.execute("UPDATE sites SET name = ?, path = ?, updated_at = ? WHERE id = ?",
+                             (name, json.dumps(pts), _now(), int(site_id)))
     except sqlite3.IntegrityError as exc:
         raise ValueError(f'A site named "{name}" already exists.') from exc
     return next(f for f in list_sites() if f["id"] == int(site_id))
@@ -1649,17 +1736,22 @@ def _check_site(site_id):
 def reassign_plots() -> int:
     """Put every record with a GPS fix in its nearest plot again, and judge it
     against that plot's variety (if the plot has one). Called after plots are
-    added, moved, deleted or given another variety. Record IDs do not change."""
+    added, moved, deleted or given another variety. A plot picked by hand in
+    Records is kept. Record IDs do not change."""
     plots = list_plots()
+    by_id = {p["id"]: p for p in plots}
     names = {v["id"]: v["name"] for v in list_varieties()}
     changed, touched_varieties = 0, set()
     with _connect() as conn:
         rows = conn.execute(
-            "SELECT id, gps, plot, plot_id, variety_id FROM records").fetchall()
+            "SELECT id, gps, plot, plot_id, variety_id, plot_manual FROM records").fetchall()
         for r in rows:
-            if parse_gps(r["gps"]) is None:
+            if r["plot_manual"]:
+                match = by_id.get(r["plot_id"])
+            elif parse_gps(r["gps"]) is None:
                 continue
-            match = nearest_plot(r["gps"], plots)
+            else:
+                match = nearest_plot(r["gps"], plots)
             plot_id, plot = (match["id"], match["name"]) if match else (None, UNASSIGNED_PLOT)
             variety_id = r["variety_id"]
             if match and match["variety_id"] is not None:
@@ -1688,16 +1780,16 @@ def save_plot(plot_id, name, corners, variety_id, site_id=None) -> dict:
         with _connect() as conn:
             if plot_id is None:
                 cur = conn.execute(
-                    "INSERT INTO plots (name, variety_id, corners, created_at, site_id) "
-                    "VALUES (?, ?, ?, ?, ?)",
-                    (name, variety_id, json.dumps(pts), _now(), site_id))
+                    "INSERT INTO plots (name, variety_id, corners, created_at, updated_at, site_id) "
+                    "VALUES (?, ?, ?, ?, ?, ?)",
+                    (name, variety_id, json.dumps(pts), _now(), _now(), site_id))
                 plot_id = cur.lastrowid
             else:
                 if not conn.execute("SELECT 1 FROM plots WHERE id = ?", (int(plot_id),)).fetchone():
                     raise ValueError("That plot no longer exists.")
                 conn.execute("UPDATE plots SET name = ?, variety_id = ?, corners = ?, "
-                             "site_id = COALESCE(?, site_id) WHERE id = ?",
-                             (name, variety_id, json.dumps(pts), site_id, int(plot_id)))
+                             "site_id = COALESCE(?, site_id), updated_at = ? WHERE id = ?",
+                             (name, variety_id, json.dumps(pts), site_id, _now(), int(plot_id)))
                 conn.execute("UPDATE records SET plot = ? WHERE plot_id = ?", (name, int(plot_id)))
     except sqlite3.IntegrityError as exc:
         raise ValueError(f'A plot named "{name}" already exists.') from exc
@@ -1708,7 +1800,7 @@ def save_plot(plot_id, name, corners, variety_id, site_id=None) -> dict:
 def delete_plot(plot_id) -> None:
     with _connect() as conn:
         conn.execute("DELETE FROM plots WHERE id = ?", (int(plot_id),))
-        conn.execute("UPDATE records SET plot_id = NULL, plot = ? WHERE plot_id = ?",
+        conn.execute("UPDATE records SET plot_id = NULL, plot = ?, plot_manual = NULL WHERE plot_id = ?",
                      (UNASSIGNED_PLOT, int(plot_id)))
     reassign_plots()
 
@@ -1855,9 +1947,10 @@ def update_record(record_id, plot_choice, variety_id, gps, height="keep") -> dic
 
     with _connect() as conn:
         conn.execute(
-            "UPDATE records SET gps = ?, plot = ?, plot_id = ?, variety_id = ?, variant = ? "
-            "WHERE id = ?",
-            (gps, plot, plot_id, variety["id"], variety["name"], record_id))
+            "UPDATE records SET gps = ?, plot = ?, plot_id = ?, variety_id = ?, variant = ?, "
+            "plot_manual = ?, updated_at = ? WHERE id = ?",
+            (gps, plot, plot_id, variety["id"], variety["name"],
+             None if plot_choice == "auto" else 1, _now(), record_id))
         if height != "keep":
             if height is None:
                 conn.execute(
@@ -1900,6 +1993,7 @@ def delete_record(record_id) -> None:
 
 init_db()
 _migrated = _seed_and_migrate()
+_setup_sync()
 load_standards()
 if _migrated:
     # Pre-existing records now follow the rules above (height only judged

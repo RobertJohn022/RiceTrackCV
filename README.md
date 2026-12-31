@@ -9,8 +9,9 @@ vision, the SQLite database, and the web app the operator uses in the field.
 
 Hardware: **Raspberry Pi Camera Module v2.1** (Sony IMX219, 15-pin CSI ribbon),
 **NEO-6M GPS**, **MPU-6050 IMU**, **two BTS7960 motor drivers**, **two MY1016Z2
-24 V DC motors**, **two 12 V 12 Ah e-bike batteries in series (24 V, 12 Ah)** with a 40 A
-inline fuse and a master switch / E-stop, and a **24 V → 5 V buck converter**.
+24 V DC motors**, **two 12 V 12 Ah e-bike batteries
+in series (24 V, 12 Ah)** with a 40 A inline fuse and a
+master switch / E-stop, and a **24 V → 5 V buck converter**.
 
 ---
 
@@ -18,12 +19,12 @@ inline fuse and a master switch / E-stop, and a **24 V → 5 V buck converter**.
 
 ```mermaid
 flowchart TB
-    BAT["2 x 12V 12Ah E-Bike Batteries in Series (24V 12Ah)"]
+    BAT["Two 12V 12Ah E-Bike Batteries in series (24V)"]
     FUSE["40A DC Inline Blade Fuse"]
     SW["Master Power Switch / E-Stop"]
     BUCK["24V -> 5V 5A Buck Converter"]
 
-    ESP["ESP32-WROOM-32 DevKit V1<br/>• 1 kHz motor PWM (LEDC, 10-bit)<br/>• MPU-6050 complementary filter<br/>• PID heading hold + 4-phase turns<br/>• NEO-6M NMEA parser<br/>• Wi-Fi access point 192.168.4.1<br/>• 2 s command-loss failsafe"]
+    ESP["ESP32-WROOM-32 DevKit V1<br/>• 1 kHz motor PWM (LEDC, 10-bit)<br/>• MPU-6050 complementary filter<br/>• PID heading hold + 4-phase turns<br/>• NEO-6M NMEA parser<br/>• Wi-Fi access point 192.168.4.1"]
 
     RPI["Raspberry Pi 4B<br/>• FastAPI web app, port 8000<br/>• OpenCV ExG + IRRI LCC analysis<br/>• Picamera2 (Camera Module v2.1)<br/>• SQLite database (ricetrack.db)<br/>• Wi-Fi client 192.168.4.50"]
 
@@ -63,7 +64,7 @@ flowchart TB
 
 ### A. Power and ground
 
-* **Traction:** the two 12 V batteries are wired in series (24 V). Battery (+) → 40 A blade fuse → master switch / E-stop → both
+* **Traction:** Battery (+) → 40 A blade fuse → master switch / E-stop → both
   BTS7960 `B+` in parallel, and a branch to the buck converter `In+`.
 * **Logic:** buck converter 5 V out → Raspberry Pi (USB-C, or header pins 2/4
   with GND on pin 6).
@@ -81,7 +82,7 @@ the Pi's GPIO 14/15.
 
 | Path | Address | Carries |
 | :--- | :--- | :--- |
-| USB serial | 115200 baud, newline-delimited JSON | commands; IMU at 20 Hz; GPS and driver state at 1 Hz |
+| USB serial | 115200 baud, newline-delimited JSON | commands; IMU at 20 Hz |
 | Wi-Fi | `http://192.168.4.1/cmd`, `/telemetry` | the same commands and telemetry when the cable is out |
 
 The web app picks the link per command: serial when the ESP32 is really
@@ -126,7 +127,7 @@ answering on it, Wi-Fi otherwise. A `stop` always goes out on **both**.
 
 ## 3. Flash the ESP32
 
-1. Open `firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino` in
+1. Open `esp32_firmware/ricetrack_esp32_ap_web/ricetrack_esp32_ap_web.ino` in
    the Arduino IDE. This is the firmware the web app expects; the other
    sketches in that folder are diagnostics only.
 2. Board: **ESP32 Dev Module** (or DOIT ESP32 DEVKIT V1). Pick your port.
@@ -180,19 +181,16 @@ Manual control without rebooting: `./run_web.sh`. Turn auto-start off with
 * **Plant height:** estimated from the topmost leaf pixel in each image column
   using a pinhole-camera model and four measured inputs (camera height,
   distance to the row, camera tilt, crop depth below the rover's ground). The
-  camera pole is **0.8 m**, and the camera must sit **below** the plant tops. The app reports an average plus the
+  camera must sit **below** the plant tops. The app reports an average plus the
   5th and 95th percentiles, and **refuses to report a height** when the view is
   wrong — see `vision.estimate_canopy_height`.
 * **Verdict:** Health Index = 70% colour score + 30% height score, Healthy at
-  80 or above. Each score is 100 at the centre of the variety's healthy range
-  and falls linearly to 80 at its edges (floored at 0). Weights are set per
-  variety. When height could not be measured, the index is the colour score
-  alone.
+  80 or above. Weights are set per variety.
 * **Also recorded, for analysis only:** median CIELAB L\*, a\*, b\* and the Dark
   Green Color Index. These do not decide the verdict.
-* **Storage:** records go to `data/ricetrack.db`; every capture is also saved
-  as a full-quality JPEG and a segmented copy under `data/captures/<date>/`.
-  Records and validation readings export as CSV from the web interface.
+* **Storage:** records go to `ricetrack.db`; every capture is also saved as a
+  full-quality JPEG and a segmented copy under `captures/<date>/`. Records and
+  validation readings export as CSV from the web interface.
 
 There is **no** species or "is this really a plant" check. Any green pixel that
 passes the thresholds is counted as canopy, so weeds and green objects in frame
@@ -225,36 +223,9 @@ capture, evaluate and save → turn 90° back. After the last capture it turns
 ### Safety
 
 * 40 A inline fuse and a master switch / E-stop on the battery positive.
-* The ESP32 stops the motors by itself if it hears no command for 2 seconds, so
-  a dropped Wi-Fi link or a crashed Pi cannot leave the rover driving. The Pi
-  and the phone page both resend a held command about twice a second.
+* **The ESP32 does not stop by itself when it loses contact.** If the Pi crashes
+  or its link to the ESP32 drops while driving, the rover keeps going until the
+  master switch is turned off. The Pi repeats an unanswered stop until the
+  ESP32 answers.
 * The Pi stops a held manual command if the operator's page stops polling.
 * **Keep someone at the E-stop during every field test anyway.**
-
----
-
-## 7. Project layout
-
-```
-web_app.py            FastAPI server and REST API
-index.html            the whole web interface (markup only)
-static/css/           page styles, one file per area
-static/js/            page behaviour, one file per area
-static/leaflet/       Leaflet 1.9.4, served locally so the map works offline
-
-common.py             STANDARDS defaults and the Leaf Color Chart band rules
-database.py           SQLite records, varieties, plots, validation readings
-vision.py             segmentation, leaf colour, plant height, LCC calibration
-esp32_hardware.py     serial bridge, motors, IMU, GPS, camera
-pdf_manuals.py        generates the PDF manual
-
-data/                 ricetrack.db, captures/<date>/, auto_drive_path.json
-docs/                 system documentation and the schematic
-firmware/             ESP32 sketches and the Pi camera server
-drivers/              CP2102 USB-UART driver for Windows
-archive/desktop_app/  the retired PySide6 application, kept for reference
-```
-
-The PySide6 desktop application was retired once the web app covered the same
-ground. It is kept under `archive/desktop_app/` because the paper refers to it;
-it is not maintained and should not be run against the current database.

@@ -8,10 +8,10 @@
  *      Password : ricetrack123
  *      IP       : 192.168.4.1
  * 2. Motor commands execute directly on the ESP32 (0ms latency, zero serial bugs!).
- * 3. Raspberry Pi connects to this Wi-Fi AP with the static address 192.168.4.50.
+ * 3. Raspberry Pi connects to this Wi-Fi AP at 192.168.4.2.
  * 4. The ESP32 dashboard embeds the Raspberry Pi's live camera stream:
- *      http://192.168.4.50:8000/api/video_feed
- *    and has a Capture & Evaluate button that calls the Pi's web app.
+ *      http://192.168.4.2:8000/api/video_feed
+ *    and provides one-click AI Crop Health Evaluation!
  *
  * Pinout:
  *   Left BTS7960:  RPWM -> GPIO 32, LPWM -> GPIO 33, R_EN -> GPIO 25, L_EN -> GPIO 26
@@ -57,16 +57,6 @@ double gps_lat = 0.0;
 double gps_lon = 0.0;
 
 // PWM Parameters
-// Safety: if no command arrives for this long while the motors are running,
-// the rover stops on its own. Without this the rover keeps driving when the
-// Wi-Fi drops or the Raspberry Pi stops answering. The phone page and the Pi
-// both resend the held command about twice a second, so this only fires when
-// the link is really gone. Closed-loop turns are excluded because they finish
-// on their own and send no commands while running.
-const uint32_t CMD_TIMEOUT_MS = 2000;
-uint32_t last_cmd_ms = 0;
-bool failsafe_stopped = false;
-
 const int PWM_FREQ       = 1000;  // 1 kHz
 const int PWM_RESOLUTION = 10;    // 10-bit (0 - 1023)
 const int PWM_MAX        = 1023;
@@ -93,7 +83,6 @@ float comp_roll = 0.0f;
 float comp_pitch = 0.0f;
 uint32_t last_imu_time_us = 0;
 uint32_t last_imu_tx_ms = 0;
-uint32_t last_aux_tx_ms = 0;
 
 // Closed-Loop Turn Control State Machine
 bool is_turning_closed_loop = false;
@@ -193,12 +182,6 @@ void setMotors(float l, float r) {
     }
 
     digitalWrite(PIN_LED, (l != 0.0f || r != 0.0f) ? HIGH : LOW);
-}
-
-// Called whenever a motion command arrives on either link.
-void noteCommand() {
-    last_cmd_ms = millis();
-    failsafe_stopped = false;
 }
 
 void stopMotors() {
@@ -593,11 +576,9 @@ void processSerial() {
             heading_err_integral = 0.0f;
             Serial.println("{\"t\":\"ack\",\"cmd\":\"ry\"}");
         } else if (line.indexOf("\"c\":\"s\"") != -1 || line.indexOf("\"c\": \"s\"") != -1) {
-            noteCommand();
             stopMotors();
             is_turning_closed_loop = false;
         } else if (line.indexOf("\"c\":\"m\"") != -1 || line.indexOf("\"c\": \"m\"") != -1) {
-            noteCommand();
             int l_idx = line.indexOf("\"l\":");
             int r_idx = line.indexOf("\"r\":");
             if (l_idx != -1 && r_idx != -1) {
@@ -618,10 +599,8 @@ void processSerial() {
                 }
             }
         } else if (line.indexOf("\"c\":\"f\"") != -1 || line.indexOf("\"c\": \"f\"") != -1) {
-            noteCommand();
             applyCommand("forward");
         } else if (line.indexOf("\"c\":\"b\"") != -1 || line.indexOf("\"c\": \"b\"") != -1) {
-            noteCommand();
             applyCommand("backward");
         } else if (line.indexOf("\"c\":\"t\"") != -1 || line.indexOf("\"c\": \"t\"") != -1) {
             String dir = "left";
@@ -629,7 +608,6 @@ void processSerial() {
             float deg = 90.0f;
             int d_idx = line.indexOf("\"deg\":");
             if (d_idx != -1) deg = line.substring(d_idx + 6).toFloat();
-            noteCommand();
             startClosedLoopTurn(dir, deg);
         } else if (line.indexOf("\"c\":\"p\"") != -1 || line.indexOf("\"c\": \"p\"") != -1) {
             Serial.println("{\"t\":\"k\"}");
@@ -736,6 +714,13 @@ const char PAGE_HTML[] PROGMEM = R"rawliteral(
       <span id="camStatus" style="color:#e3b341; font-weight:bold;">Connecting…</span>
     </div>
 
+    <!-- PI ADDRESS & AUTO-FIND BAR -->
+    <div style="display:flex; gap:6px; margin-bottom:6px; align-items:center; background:#21262d; padding:6px 8px; border-radius:6px; flex-wrap:wrap;">
+      <span style="font-size:12px; color:#8b949e;">Pi Host:</span>
+      <input id="inpPiHost" type="text" value="192.168.4.50:8000" style="background:#0d1117; color:#58a6ff; border:1px solid #30363d; border-radius:4px; padding:3px 6px; width:135px; font-size:12px; font-weight:bold;">
+      <button onclick="applyPiHost()" style="background:#238636; color:#fff; border:none; border-radius:4px; padding:4px 10px; font-size:12px; font-weight:bold; cursor:pointer;">Connect</button>
+      <button onclick="autoScanPi()" style="background:#1f6feb; color:#fff; border:none; border-radius:4px; padding:4px 8px; font-size:11px; font-weight:600; cursor:pointer;">🔍 Auto-Find</button>
+    </div>
     <div id="stationAlert" style="font-size:11px; color:#8b949e; margin-bottom:8px; text-align:left;">
       Wi-Fi Devices: <span id="lblStations" style="color:#58a6ff; font-weight:bold;">Checking…</span>
     </div>
@@ -813,18 +798,77 @@ const char PAGE_HTML[] PROGMEM = R"rawliteral(
 
   <script>
     let curSpeed = 0.75;
+    let piHost = localStorage.getItem("pi_host") || "192.168.4.50:8000";
+    if (!piHost || piHost.startsWith("192.168.4.1")) {
+      piHost = "192.168.4.50:8000";
+      localStorage.setItem("pi_host", piHost);
+    }
 
-    // connect_to_esp32_ap.sh gives the Raspberry Pi this fixed address on the
-    // rover's network, so the page does not have to go looking for it.
-    const piHost = "192.168.4.50:8000";
+    const candidateHosts = [
+      "192.168.4.50:8000",
+      "192.168.4.2:8000",
+      "192.168.4.3:8000",
+      "192.168.4.4:8000",
+      "192.168.4.5:8000",
+      "192.168.4.50:8001",
+      "192.168.4.2:8001",
+      "192.168.4.3:8001"
+    ];
+
+    window.applyPiHost = (newHost) => {
+      if (newHost) {
+        piHost = newHost;
+      } else {
+        const inp = document.getElementById('inpPiHost');
+        if (inp && inp.value.trim()) {
+          piHost = inp.value.trim();
+        }
+      }
+      if (piHost.startsWith("192.168.4.1")) {
+        alert("Notice: 192.168.4.1 is the ESP32! The Raspberry Pi is at 192.168.4.50 (or 192.168.4.2 / 192.168.4.3).");
+        piHost = "192.168.4.50:8000";
+      }
+      localStorage.setItem("pi_host", piHost);
+      const inp = document.getElementById('inpPiHost');
+      if (inp) inp.value = piHost;
+      const lnk = document.getElementById('btnFullDash');
+      if (lnk) lnk.href = "http://" + piHost;
+      document.getElementById('camStatus').textContent = "Connecting…";
+      document.getElementById('camStatus').style.color = "#e3b341";
+      document.getElementById('camStream').src = "http://" + piHost + "/api/video_feed?t=" + Date.now();
+    };
 
     window.onCamConnected = () => {
       document.getElementById('camStatus').textContent = "ONLINE (" + piHost + ")";
       document.getElementById('camStatus').style.color = "#2ea043";
     };
 
+    let autoFindDone = false;
     window.onCamError = () => {
-      document.getElementById('camStatus').textContent = "Pi camera not reachable";
+      document.getElementById('camStatus').textContent = "Standby / Checking…";
+      document.getElementById('camStatus').style.color = "#e3b341";
+      if (!autoFindDone) {
+        autoFindDone = true;
+        setTimeout(window.autoScanPi, 1000);
+      }
+    };
+
+    window.autoScanPi = async () => {
+      document.getElementById('camStatus').textContent = "Auto-Finding Pi…";
+      document.getElementById('camStatus').style.color = "#58a6ff";
+      for (const host of candidateHosts) {
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 900);
+          const res = await fetch("http://" + host + "/api/telemetry", { signal: ctrl.signal, mode: "cors" });
+          clearTimeout(tid);
+          if (res.ok) {
+            window.applyPiHost(host);
+            return;
+          }
+        } catch (e) {}
+      }
+      document.getElementById('camStatus').textContent = "Offline (Tap Auto-Find)";
       document.getElementById('camStatus').style.color = "#da3633";
     };
 
@@ -842,19 +886,11 @@ const char PAGE_HTML[] PROGMEM = R"rawliteral(
       fetch('/cmd?act=' + act + '&spd=' + curSpeed).catch(()=>{});
     };
 
-    // The rover stops by itself if it hears nothing for 2 s, so a held button
-    // resends its command about twice a second until it is released.
-    let holdTimer = null;
-
     window.pressBtn = (act) => {
       window.execCmd(act);
-      clearInterval(holdTimer);
-      holdTimer = setInterval(() => window.execCmd(act), 600);
     };
 
     window.releaseBtn = () => {
-      clearInterval(holdTimer);
-      holdTimer = null;
       window.execCmd('stop');
     };
 
@@ -946,13 +982,21 @@ const char PAGE_HTML[] PROGMEM = R"rawliteral(
       } catch(e) {}
     }, 280);
 
+    // Initialize from localStorage if saved
+    window.addEventListener("DOMContentLoaded", () => {
+      const saved = localStorage.getItem("pi_host");
+      if (saved && !saved.startsWith("192.168.4.1")) {
+        window.applyPiHost(saved);
+      }
+    });
+
     // Keyboard support
     window.addEventListener("keydown", e => {
       if (e.repeat) return;
-      if (e.code === "KeyW") window.pressBtn('forward');
-      if (e.code === "KeyS") window.pressBtn('backward');
-      if (e.code === "KeyA") window.pressBtn('left');
-      if (e.code === "KeyD") window.pressBtn('right');
+      if (e.code === "KeyW") window.execCmd('forward');
+      if (e.code === "KeyS") window.execCmd('backward');
+      if (e.code === "KeyA") window.execCmd('left');
+      if (e.code === "KeyD") window.execCmd('right');
       if (e.code === "KeyQ") window.turnDeg('left', 90);
       if (e.code === "KeyE") window.turnDeg('right', 90);
       if (e.code === "Space") window.execCmd('stop');
@@ -960,12 +1004,12 @@ const char PAGE_HTML[] PROGMEM = R"rawliteral(
 
     window.addEventListener("keyup", e => {
       if (["KeyW", "KeyS", "KeyA", "KeyD"].includes(e.code)) {
-        window.releaseBtn();
+        window.execCmd('stop');
       }
     });
 
     window.addEventListener("blur", () => {
-      window.releaseBtn();
+      window.execCmd('stop');
     });
   </script>
 </body>
@@ -1064,7 +1108,6 @@ void handleCmd() {
 
     if (server.hasArg("act")) {
         String act = server.arg("act");
-        noteCommand();
         if (act == "turn_deg") {
             String dir = server.hasArg("dir") ? server.arg("dir") : "left";
             float deg = server.hasArg("deg") ? server.arg("deg").toFloat() : 90.0f;
@@ -1143,17 +1186,8 @@ void loop() {
     pollGPS();
     processSerial();
 
-    uint32_t now = millis();
-
-    // Command-loss failsafe: stop if nothing has been heard for CMD_TIMEOUT_MS.
-    bool moving = (fabs(left_duty) > 0.01f || fabs(right_duty) > 0.01f);
-    if (moving && !is_turning_closed_loop && (now - last_cmd_ms) > CMD_TIMEOUT_MS) {
-        stopMotors();
-        failsafe_stopped = true;
-        Serial.println("{\"t\":\"fs\",\"stopped\":true}");
-    }
-
     // Broadcast IMU telemetry over Serial @ 20Hz (every 50ms)
+    uint32_t now = millis();
     if (now - last_imu_tx_ms >= 50) {
         last_imu_tx_ms = now;
         Serial.print("{\"t\":\"i\",\"r\":");
@@ -1164,39 +1198,6 @@ void loop() {
         Serial.print(yaw_deg, 2);
         Serial.print(",\"ok\":");
         Serial.print(mpu_ok ? 1 : 0);
-        Serial.println("}");
-    }
-
-    // GPS and driver state over Serial @ 1Hz. The Raspberry Pi reads these when
-    // it is plugged in by USB, so it no longer has to ask over Wi-Fi for them.
-    if (now - last_aux_tx_ms >= 1000) {
-        last_aux_tx_ms = now;
-
-        Serial.print("{\"t\":\"g\",\"s\":\"");
-        Serial.print(gps_fix ? "fix" : (gps_seen_data ? "searching" : "none"));
-        Serial.print("\",\"la\":");
-        Serial.print(gps_lat, 6);
-        Serial.print(",\"lo\":");
-        Serial.print(gps_lon, 6);
-        Serial.print(",\"n\":");
-        Serial.print(gps_sats);
-        Serial.println("}");
-
-        // Only the commanded duty and direction are reported. The BTS7960 has no
-        // feedback wire, so the rover cannot tell whether a driver is really
-        // attached; it can only say what it is driving the pins to do.
-        Serial.print("{\"t\":\"s\",\"l\":{\"d\":");
-        Serial.print(left_duty, 2);
-        Serial.print(",\"dir\":\"");
-        Serial.print(left_duty > 0.02f ? "forward" : (left_duty < -0.02f ? "reverse" : "stop"));
-        Serial.print("\"},\"r\":{\"d\":");
-        Serial.print(right_duty, 2);
-        Serial.print(",\"dir\":\"");
-        Serial.print(right_duty > 0.02f ? "forward" : (right_duty < -0.02f ? "reverse" : "stop"));
-        Serial.print("\"},\"fs\":");
-        Serial.print(failsafe_stopped ? 1 : 0);
-        Serial.print(",\"up\":");
-        Serial.print(now / 1000);
         Serial.println("}");
     }
 }

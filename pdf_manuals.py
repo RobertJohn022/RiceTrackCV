@@ -37,7 +37,7 @@ import database
 from vision import IRRI_LCC_REFERENCES
 
 BASE_DIR = Path(__file__).resolve().parent
-DEFAULT_PDF_PATH = BASE_DIR / "data" / "RiceTrack_Complete_Manual_Calibration_and_Instructions.pdf"
+DEFAULT_PDF_PATH = BASE_DIR / "RiceTrack_Complete_Manual_Calibration_and_Instructions.pdf"
 
 # Brand Palette for Print-Ready PDF
 DARK_GREEN = colors.HexColor("#14532d")
@@ -78,7 +78,7 @@ def _draw_header_footer(canvas, doc):
     canvas.drawString(
         15 * mm,
         8.5 * mm,
-        f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')} · Validated Reference: IRRI 4-Panel LCC (Sir Jasper Talada)",
+        f"Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')} · Color reference: IRRI 4-Panel Leaf Color Chart",
     )
     canvas.setFont("Helvetica-Bold", 8)
     canvas.drawRightString(w - 15 * mm, 8.5 * mm, f"Page {doc.page}")
@@ -258,7 +258,7 @@ def build_manual_pdf_bytes() -> bytes:
             Paragraph("<b>Left BTS7960 Motor Driver</b>", cell_bold),
             Paragraph("R_En, L_En<br/>RPWM, LPWM<br/>B+/B-, M+/M-", cell_style),
             Paragraph("Standard GPIOs (Enable)<br/>Hardware PWM0 GPIOs<br/>24V Battery -&gt; Left MY1016Z2", cell_style),
-            Paragraph("GPIO 25 (R_En), GPIO 26 (L_En)<br/>GPIO 32 (RPWM), GPIO 33 (LPWM) @ 1 kHz PWM<br/>Drive duty 65% (~0.6 m/s), Turn duty 50%", cell_style),
+            Paragraph("GPIO 25 (R_En), GPIO 26 (L_En)<br/>GPIO 32 (RPWM), GPIO 33 (LPWM) @ 1 kHz PWM<br/>Drive duty 75% (~0.7 m/s nominal), Turn duty 75%", cell_style),
         ],
         [
             Paragraph("<b>Right BTS7960 Motor Driver</b>", cell_bold),
@@ -290,8 +290,8 @@ def build_manual_pdf_bytes() -> bytes:
             "(<b>gx, gy, gz</b> @ 131.0 LSB/deg/s).<br/>"
             "• <b>Complementary Sensor Fusion Filter:</b> Eliminates gyroscope integration drift while rejecting "
             "high-frequency chassis vibration:<br/>"
-            "&nbsp;&nbsp;&nbsp;&nbsp;<i>Roll = 0.80 × (Roll_prev + gx × dt) + 0.20 × atan2(ay, az)</i><br/>"
-            "&nbsp;&nbsp;&nbsp;&nbsp;<i>Pitch = 0.80 × (Pitch_prev + gy × dt) + 0.20 × atan2(-ax, sqrt(ay² + az²))</i><br/>"
+            "&nbsp;&nbsp;&nbsp;&nbsp;<i>Roll = 0.96 × (Roll_prev + gx × dt) + 0.04 × atan2(ay, az)</i><br/>"
+            "&nbsp;&nbsp;&nbsp;&nbsp;<i>Pitch = 0.96 × (Pitch_prev + gy × dt) + 0.04 × atan2(-ax, sqrt(ay² + az²))</i><br/>"
             f"• <b>Automatic Tilt Safety Cutoff:</b> Whenever <b>max(|Roll|, |Pitch|) &gt; {STANDARDS['tilt']}°</b>, "
             "RiceTrack stops the automatic crop survey and alerts the operator. Plant height is not measured "
             "when the rover is tilted more than 3°, because tilt distorts the height reading.",
@@ -306,7 +306,7 @@ def build_manual_pdf_bytes() -> bytes:
     story.append(
         Paragraph(
             "RiceTrack's computer vision pipeline (<b>vision.py</b>) is grounded directly in the physical "
-            "<b>IRRI 4-Panel Leaf Color Chart (Panels 2, 3, 4, and 5)</b> validated at PhilRice Muñoz:",
+            "<b>IRRI 4-Panel Leaf Color Chart (Panels 2, 3, 4, and 5)</b>. The hue bands are preliminary until calibrated in the field with PhilRice:",
             body_style,
         )
     )
@@ -378,8 +378,7 @@ def build_manual_pdf_bytes() -> bytes:
             "(see <b>enable_autostart.sh</b>).<br/>"
             "• The server binds to <b>http://localhost:8000</b> on Windows and "
             "<b>http://192.168.4.50:8000</b> on the rover network.<br/>"
-            "• The earlier PySide6 desktop application has been retired; it is kept under "
-            "<b>archive/desktop_app/</b> for reference only.",
+            "• The earlier PySide6 desktop application has been retired.",
             body_style,
         )
     )
@@ -502,7 +501,7 @@ def build_manual_pdf_bytes() -> bytes:
         [
             Paragraph("<b>Target Rice Variety</b>", cell_bold),
             Paragraph(str(STANDARDS["variety"]), cell_style),
-            Paragraph("Calibrated with Sir Jasper Talada (PhilRice Muñoz)", cell_style),
+            Paragraph("Preliminary standard; to be calibrated with PhilRice in the field", cell_style),
         ],
         [
             Paragraph("<b>Healthy HSV Hue Band</b>", cell_bold),

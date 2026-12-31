@@ -52,8 +52,9 @@ Complete wiring schematic:
    - PWM: 1 kHz frequency, 10-bit resolution (ESP32 LEDC peripheral)
    - High-Current Motor Outputs: M+ / M- (14 AWG) → Left & Right MY1016Z2 24V DC Motors
 
-Serial Protocol (115200 baud, newline-delimited JSON). This matches
-ricetrack_esp32_ap_web.ino exactly; anything not listed is not sent.
+Serial Protocol (115200 baud, newline-delimited JSON). This covers
+ricetrack_esp32_ap_web.ino. The rover's firmware sends only "i", "k", "ack" and
+"turn_done" over USB; the app reads GPS from it over Wi-Fi instead.
    Host→ESP32:
        {"c":"m","l":0.65,"r":0.65}   — motor command (signed duty per side)
        {"c":"s"}                     — stop
@@ -139,10 +140,12 @@ class ESP32PinConfig:
 
     # Serial USB bridge configuration (ESP32 ↔ Host PC)
     bridge_baud: int = 115200
+    # The first port that opens is used, so USB comes first: the Pi's own UART
+    # (/dev/serial0) always opens, even with nothing wired to it.
     bridge_ports: tuple = (
         "COM3", "COM4", "COM5",
-        "/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS0",
-        "/dev/ttyUSB0", "/dev/ttyUSB1", "/dev/ttyACM0", "/dev/ttyACM1"
+        "/dev/ttyUSB0", "/dev/ttyUSB1", "/dev/ttyACM0", "/dev/ttyACM1",
+        "/dev/serial0", "/dev/ttyAMA0", "/dev/ttyS0"
     )
 
 
@@ -964,9 +967,9 @@ class ESP32BTS7960Motors(QObject):
     def execute(self, command: str, force: bool = False):
         """Execute a rover movement command ('forward', 'backward', 'left', 'right', 'stop').
 
-        force=True re-sends a command the rover is already running. The web app
-        uses it for the keepalive that stops the ESP32's command-loss failsafe
-        from cutting a held drive command (see WebHardwareHub._send_keepalive).
+        force=True re-sends a command the rover is already running. The
+        web app does not use it: repeating a held command resets the ESP32's
+        straight-line heading.
         """
         cmd = (command or "stop").lower().strip()
         if cmd == self._current_cmd and cmd != "stop" and not force:
